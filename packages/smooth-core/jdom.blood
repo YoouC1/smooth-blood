@@ -1,0 +1,131 @@
+/// A small owned JSON document tree built on `std.json.Cursor`, for parsers that need
+/// arbitrary shapes (AI plan limits, release answers, agent task lists).
+namespace smooth.jdom
+
+pub enum J {
+    Null,
+    Bool { v: bool },
+    Num { v: f64 },
+    Str { v: str },
+    Arr { items: Vec<J> },
+    Obj { fields: Vec<(str, J)> },
+}
+
+pub fn parse(text: str) -> Option<J> {
+    let c = std.json.Cursor.new(std.bytes.of_str(text))
+    let j = parse_val(c, 0)?
+    .Some(j)
+}
+
+fn parse_val(c: std.json.Cursor, depth: u64) -> Option<J> {
+    if depth > 64 { return .None }
+    let k = c.kind() catch { _ => return .None }
+    if k is .Null {
+        c.as_null() catch { _ => return .None }
+        return .Some(.Null)
+    }
+    if k is .Bool {
+        let b = c.as_bool() catch { _ => return .None }
+        return .Some(.Bool { v: b })
+    }
+    if k is .Number {
+        let n = c.as_f64() catch { _ => return .None }
+        return .Some(.Num { v: n })
+    }
+    if k is .Str {
+        let s = c.as_str() catch { _ => return .None }
+        return .Some(.Str { v: s })
+    }
+    if k is .Array {
+        let items: Vec<J> = Vec.new()
+        let arr = c
+        loop {
+            let e = arr.next_elem() catch { _ => break }
+            if e is .None { break }
+            if e is .Some(ec) {
+                if parse_val(ec, depth + 1) is .Some(v) { items.push(v) } else { return .None }
+            }
+        }
+        return .Some(.Arr { items })
+    }
+    if k is .Object {
+        let fields: Vec<(str, J)> = Vec.new()
+        let obj = c
+        loop {
+            let f = obj.next_field() catch { _ => break }
+            if f is .None { break }
+            if f is .Some(fl) {
+                let key = std.text.from_utf8_slice(fl.key_raw) catch { _ => return .None }
+                if parse_val(fl.value, depth + 1) is .Some(v) {
+                    fields.push((key, v))
+                } else {
+                    return .None
+                }
+            }
+        }
+        return .Some(.Obj { fields })
+    }
+    .None
+}
+
+pub fn J.get(j: J, key: str) -> Option<J> {
+    match j {
+        .Obj { fields } => {
+            for f in fields { if f.0 == key { return .Some(f.1.clone()) } }
+            .None
+        }
+        _ => .None,
+    }
+}
+
+pub fn J.at(j: J, i: u64) -> Option<J> {
+    match j {
+        .Arr { items } => if i < items.len() { .Some(items[i].clone()) } else { .None },
+        _ => .None,
+    }
+}
+
+fn parse_f64_opt(s: str) -> Option<f64> {
+    try { .Some(std.num.parse_f64(s)?) } catch { _ => .None }
+}
+
+pub fn J.as_f64(j: J) -> Option<f64> {
+    match j {
+        .Num { v } => .Some(v),
+        .Str { v } => parse_f64_opt(v),
+        _ => .None,
+    }
+}
+
+pub fn J.as_i64(j: J) -> Option<i64> {
+    match j {
+        .Num { v } => .Some(v.to_i64()),
+        .Str { v } => smooth.date.parse_i64_opt(v.clone()),
+        _ => .None,
+    }
+}
+
+pub fn J.as_u64(j: J) -> Option<u64> {
+    match j {
+        .Num { v } => if v >= 0.0 { .Some(v.to_u64()) } else { .None },
+        _ => .None,
+    }
+}
+
+pub fn J.as_str(j: J) -> Option<str> {
+    match j {
+        .Str { v } => .Some(v.clone()),
+        _ => .None,
+    }
+}
+
+pub fn J.as_bool(j: J) -> Option<bool> {
+    match j {
+        .Bool { v } => .Some(v),
+        _ => .None,
+    }
+}
+
+pub fn J.is_object(j: J) -> bool {
+    match j { .Obj { .. } => true, _ => false }
+}

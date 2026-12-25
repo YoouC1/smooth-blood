@@ -1,0 +1,83 @@
+/// Rectangles: the geometry shared by layout and drawing. Port of `crates/shapes/src/geom.rs`.
+namespace shapes
+
+@derive(Copy, std.Eq)
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+pub fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect { x, y, w, h }
+}
+
+pub fn Rect.right(r: Rect) -> f64 { r.x + r.w }
+pub fn Rect.bottom(r: Rect) -> f64 { r.y + r.h }
+pub fn Rect.cx(r: Rect) -> f64 { r.x + r.w / 2.0 }
+pub fn Rect.cy(r: Rect) -> f64 { r.y + r.h / 2.0 }
+
+pub fn Rect.center_point(r: Rect) -> (f64, f64) {
+    (r.cx(), r.cy())
+}
+
+pub fn Rect.contains(r: Rect, x: f64, y: f64) -> bool {
+    x >= r.x && x < r.right() && y >= r.y && y < r.bottom()
+}
+
+pub fn Rect.inset(r: Rect, dx: f64, dy: f64) -> Rect {
+    rect(r.x + dx, r.y + dy, std.f64.max(r.w - 2.0 * dx, 0.0), std.f64.max(r.h - 2.0 * dy, 0.0))
+}
+
+pub fn Rect.offset(r: Rect, dx: f64, dy: f64) -> Rect {
+    rect(r.x + dx, r.y + dy, r.w, r.h)
+}
+
+pub fn Rect.scale(r: Rect, k: f64) -> Rect {
+    rect(r.x * k, r.y * k, r.w * k, r.h * k)
+}
+
+/// Take a strip off the top; `self` keeps the rest.
+pub fn Rect.cut_top(mut r: Rect, h: f64) -> Rect {
+    let h = std.f64.min(h, r.h)
+    let out = rect(r.x, r.y, r.w, h)
+    r.y += h
+    r.h -= h
+    out
+}
+
+pub fn Rect.cut_bottom(mut r: Rect, h: f64) -> Rect {
+    let h = std.f64.min(h, r.h)
+    r.h -= h
+    rect(r.x, r.y + r.h, r.w, h)
+}
+
+pub fn Rect.cut_left(mut r: Rect, w: f64) -> Rect {
+    let w = std.f64.min(w, r.w)
+    let out = rect(r.x, r.y, w, r.h)
+    r.x += w
+    r.w -= w
+    out
+}
+
+pub fn Rect.cut_right(mut r: Rect, w: f64) -> Rect {
+    let w = std.f64.min(w, r.w)
+    r.w -= w
+    rect(r.x + r.w, r.y, w, r.h)
+}
+
+/// `n` equal columns with `gap` between them.
+pub fn Rect.columns(r: Rect, n: u64, gap: f64) -> Vec<Rect> {
+    let out: Vec<Rect> = Vec.new()
+    if n == 0 { return out }
+    let w = (r.w - gap * (n.to_f64() - 1.0)) / n.to_f64()
+    for i in 0..n {
+        out.push(rect(r.x + i.to_f64() * (w + gap), r.y, w, r.h))
+    }
+    out
+}
+
+pub fn Rect.center(r: Rect, w: f64, h: f64) -> Rect {
+    rect(r.cx() - w / 2.0, r.cy() - h / 2.0, w, h)
+}

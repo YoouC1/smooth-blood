@@ -1,0 +1,255 @@
+/// Springs that can be interrupted at any moment without a jump, and the motion
+/// tokens the shell is built from. Port of `crates/motion` (MIT/Apache-2.0 upstream).
+namespace motion
+
+/// A mass-1 spring. `omega` is the undamped angular frequency in rad/s, `zeta` the
+/// damping ratio.
+@derive(Copy, std.Eq)
+pub struct Spring {
+    pub omega: f64,
+    pub zeta: f64,
+}
+
+pub fn Spring.new(omega: f64, zeta: f64) -> Spring {
+    Spring { omega, zeta }
+}
+
+/// What Windows calls the period of a spring animation: the inverse of omega.
+pub fn Spring.period(s: Spring) -> f64 {
+    1.0 / s.omega
+}
+
+/// Position and velocity `t` seconds after starting at `x0` with velocity `v0`.
+pub fn Spring.sample(s: Spring, x0: f64, v0: f64, target: f64, t: f64) -> (f64, f64) {
+    let w = s.omega
+    let z = s.zeta
+    let d = x0 - target
+    if t <= 0.0 { return (x0, v0) }
+    if std.f64.abs(z - 1.0) < 1e-3 {
+        let c = v0 + w * d
+        let e = std.f64.exp(-w * t)
+        return (target + (d + c * t) * e, (c - w * (d + c * t)) * e)
+    }
+    if z < 1.0 {
+        let wd = w * std.f64.sqrt(1.0 - z * z)
+        let e = std.f64.exp(-z * w * t)
+        let b = (v0 + z * w * d) / wd
+        let (si, co) = std.f64.sin_cos(wd * t)
+        let x = e * (d * co + b * si)
+        let v = -z * w * x + e * wd * (b * co - d * si)
+        return (target + x, v)
+    }
+    let q = w * std.f64.sqrt(z * z - 1.0)
+    let r1 = -z * w + q
+    let r2 = -z * w - q
+    let c2 = (v0 - r1 * d) / (r2 - r1)
+    let c1 = d - c2
+    let e1 = std.f64.exp(r1 * t)
+    let e2 = std.f64.exp(r2 * t)
+    (target + c1 * e1 + c2 * e2, c1 * r1 * e1 + c2 * r2 * e2)
+}
+
+/// Time until the envelope is within `eps` of the travelled distance.
+pub fn Spring.settle(s: Spring, eps: f64) -> f64 {
+    let decay = if s.zeta <= 1.0 { s.zeta * s.omega } else { s.omega * (s.zeta - std.f64.sqrt(s.zeta * s.zeta - 1.0)) }
+    -std.f64.ln(eps) / decay
+}
+
+/// How far past the target the spring swings, as a fraction of the distance.
+pub fn Spring.overshoot(s: Spring) -> f64 {
+    if s.zeta >= 1.0 {
+        0.0
+    } else {
+        std.f64.exp(-s.zeta * std.f64.PI / std.f64.sqrt(1.0 - s.zeta * s.zeta))
+    }
+}
+
+/// A value on a spring. Mirrors what the compositor runs, so a new target can start
+/// from the exact position and velocity on screen. `now` is in seconds.
+@derive(Copy)
+pub struct Animated {
+    pub spring: Spring,
+    priv from: f64,
+    priv velocity: f64,
+    priv target_value: f64,
+    priv start: f64,
+    priv instant: bool,
+}
+
+pub fn Animated.new(value: f64) -> Animated {
+    Animated { spring: Spring.new(15.0, 1.0), from: value, velocity: 0.0, target_value: value, start: 0.0, instant: true }
+}
+
+pub fn Animated.target(a: Animated) -> f64 {
+    a.target_value
+}
+
+pub fn Animated.at(a: Animated, now: f64) -> (f64, f64) {
+    if a.instant { return (a.target_value, 0.0) }
+    let t = now - a.start
+    if t < 0.0 || t > a.spring.settle(0.0005) { return (a.target_value, 0.0) }
+    a.spring.sample(a.from, a.velocity, a.target_value, t)
+}
+
+pub fn Animated.value(a: Animated, now: f64) -> f64 {
+    a.at(now).0
+}
+
+pub fn Animated.settled(a: Animated, now: f64) -> bool {
+    if a.instant { return true }
+    let t = now - a.start
+    t < 0.0 || t > a.spring.settle(0.0005)
+}
+
+pub fn Animated.set(mut a: Animated, value: f64) {
+    a.target_value = value
+    a.from = value
+    a.velocity = 0.0
+    a.instant = true
+}
+
+/// Head for `target`, keeping position and velocity. Returns the starting velocity.
+/// Passing a reduced motion (no spring) jumps at once.
+pub fn Animated.go(mut a: Animated, now: f64, target: f64, spring: Option<Spring>) -> f64 {
+    let s = match spring {
+        .Some(s) => s,
+        .None => {
+            a.set(target)
+            return 0.0
+        }
+    }
+    let (x, v) = a.at(now)
+    let done = std.f64.abs(x - target) < 1e-4 && std.f64.abs(v) < 1e-3
+    a.spring = s
+    a.from = x
+    a.velocity = v
+    a.target_value = target
+    a.start = now
+    a.instant = done
+    v
+}
+
+@derive(Copy, std.Eq)
+pub enum Style {
+    Springy,
+    Calm,
+}
+
+@derive(Copy, std.Eq)
+pub enum Speed {
+    Relaxed,
+    Normal,
+    Snappy,
+}
+
+@derive(Copy, std.Eq)
+pub struct Motion {
+    pub style: Style,
+    pub speed: Speed,
+    /// Windows' "Animation effects" is off: everything arrives at once.
+    pub reduced: bool,
+}
+
+pub fn Motion.new(style: Style, speed: Speed, reduced: bool) -> Motion {
+    Motion { style, speed, reduced }
+}
+
+pub fn Motion.k(m: Motion) -> f64 {
+    match m.speed {
+        .Relaxed => 0.72,
+        .Normal => 1.0,
+        .Snappy => 1.4,
+    }
+}
+
+pub fn Motion.spring(m: Motion, omega: f64, zeta: f64) -> Option<Spring> {
+    if m.reduced { return .None }
+    let z = match m.style {
+        .Calm => 1.0,
+        .Springy => zeta,
+    }
+    .Some(Spring.new(omega * m.k(), z))
+}
+
+pub fn Motion.time(m: Motion, ms: f64) -> f64 {
+    if m.reduced { 0.0 } else { ms / 1000.0 / m.k() }
+}
+
+/// The pill growing into a panel, an island opening.
+pub fn Motion.panel(m: Motion) -> Option<Spring> {
+    m.spring(15.0, 0.78)
+}
+
+/// Shrinking back never overshoots: a bounce on the way out reads as a glitch.
+pub fn Motion.retreat(m: Motion) -> Option<Spring> {
+    m.spring(19.0, 1.0)
+}
+
+/// Selection rings, dragged things finding their place, icon magnification.
+pub fn Motion.follow(m: Motion) -> Option<Spring> {
+    m.spring(22.0, 0.82)
+}
+
+pub fn Motion.content_in(m: Motion) -> f64 {
+    m.time(150.0)
+}
+
+pub fn Motion.content_out(m: Motion) -> f64 {
+    m.time(80.0)
+}
+
+pub fn Motion.popover(m: Motion) -> f64 {
+    m.time(140.0)
+}
+
+/// Coming over the edge of the screen. `near` is 1 at the pointer and falls to 0 far
+/// from it: what is close swings the most.
+pub fn Motion.emerge(m: Motion, near: f64) -> Option<Spring> {
+    m.spring(23.0 + 4.0 * near, 0.78 - 0.24 * near)
+}
+
+/// Going back over it.
+pub fn Motion.sink(m: Motion) -> Option<Spring> {
+    m.spring(24.0, 1.0)
+}
+
+/// When the wave that starts at the pointer gets `far` away from it, in seconds.
+pub fn Motion.wave(m: Motion, far: f64) -> f64 {
+    m.time(std.num.clamp(far / 8.0, 0.0, 120.0))
+}
+
+/// Something small that was let go, or has just appeared.
+pub fn Motion.bounce(m: Motion) -> Option<Spring> {
+    m.spring(25.0, 0.42)
+}
+
+/// What hangs on the pointer swings back.
+pub fn Motion.swing(m: Motion) -> Option<Spring> {
+    m.spring(13.0, 0.5)
+}
+
+/// One hop of an icon, from the ground to the ground.
+pub fn Motion.hop(m: Motion) -> f64 {
+    match m.style {
+        .Calm => 0.0,
+        .Springy => m.time(520.0),
+    }
+}
+
+/// Light spreading from a click.
+pub fn Motion.bloom(m: Motion) -> f64 {
+    m.time(420.0)
+}
+
+/// A picture on its way across the screen; not at all for those who like it calm.
+pub fn Motion.flight(m: Motion) -> f64 {
+    match m.style {
+        .Calm => 0.0,
+        .Springy => m.time(560.0),
+    }
+}
+
+/// Hover and press feedback drawn by the app itself.
+pub fn Motion.feedback(m: Motion) -> Option<Spring> {
+    m.spring(32.0, 1.0)
+}

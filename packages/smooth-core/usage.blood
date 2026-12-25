@@ -1,0 +1,333 @@
+/// How much of an AI plan is used up, read from what the tools leave on this PC.
+/// Port of `crates/core/src/usage.rs`.
+namespace smooth.usage
+
+@derive(std.Eq)
+pub struct Window {
+    /// What is limited, when it is not simply everything: a model, a feature.
+    pub label: str,
+    /// Per cent.
+    pub used: f64,
+    /// Unix seconds; 0 when nobody said.
+    pub resets_at: i64,
+    pub length: i64,
+}
+
+pub struct Plan {
+    /// Stays the same from one reading to the next, whoever did the reading.
+    pub id: str,
+    pub name: str,
+    /// Whose service it is; may be the same as the name.
+    pub maker: str,
+    pub windows: Vec<Window>,
+    /// When the numbers were written, Unix seconds.
+    pub seen: i64,
+    /// How often a limit can still be reset by hand.
+    pub spare: u64,
+}
+
+pub fn Plan.empty() -> Plan {
+    Plan { id: "", name: "", maker: "", windows: Vec.new(), seen: 0, spare: 0 }
+}
+
+/// Something worth telling.
+@derive(Copy, std.Eq)
+pub enum Turn { NearlyOut, Fresh }
+
+pub const NEARLY: f64 = 90.0
+
+/// What happened between two readings of the same limit, in per cent.
+pub fn turn(was: f64, is: f64) -> Option<Turn> {
+    if was < NEARLY && is >= NEARLY { .Some(.NearlyOut) }
+    else if was >= NEARLY && is < NEARLY && is < was / 2.0 { .Some(.Fresh) }
+    else { .None }
+}
+
+/// The window as of `now`: after its reset nothing is used.
+pub fn Window.current(w: Window, now: i64) -> Window {
+    let over = w.resets_at > 0 && now >= w.resets_at
+    if over { Window { used: 0.0, label: w.label.clone(), resets_at: w.resets_at, length: w.length } }
+    else { w }
+}
+
+/// How much of its time has gone by, 0–1.
+pub fn Window.gone(w: Window, now: i64) -> Option<f64> {
+    let left = w.resets_at - now
+    if w.length > 0 && left > 0 && left <= w.length {
+        .Some(1.0 - left.to_f64() / w.length.to_f64())
+    } else {
+        .None
+    }
+}
+
+/// In how many seconds it will be used up, if things go on like this and that is before the reset.
+pub fn Window.runs_out(w: Window, now: i64) -> Option<i64> {
+    let left = w.resets_at - now
+    let gone = w.length - left
+    // The first moments of a window say little about the rest.
+    if left <= 0 || gone <= w.length / 20 || w.used <= 1.0 { return .None }
+    let empty = ((100.0 - w.used) * gone.to_f64() / w.used).to_i64()
+    if empty < left { .Some(std.num.max(empty, 0)) } else { .None }
+}
+
+/// The one number that stands for the whole plan.
+fn iabs(x: i64) -> i64 { if x < 0 { -x } else { x } }
+
+pub fn Plan.main(p: Plan, which: smooth.config.Number, now: i64) -> Option<Window> {
+    // A limit on everything says more than one on a single model.
+    let whole: Vec<Window> = Vec.new()
+    let all: Vec<Window> = Vec.new()
+    for w in p.windows {
+        let cur = w.current(now)
+        if w.label.is_empty() { whole.push(cur.clone()) }
+        all.push(cur)
+    }
+    let from = if whole.len() == 0 { all } else { whole }
+    if from.len() == 0 { return .None }
+    match which {
+        .Fullest => {
+            let best = 0
+            for i in 1..from.len() { if from[i].used > from[best].used { best = i } }
+            .Some(from[best].clone())
+        }
+        .Session => {
+            let best = 0
+            for i in 1..from.len() { if from[i].length < from[best].length { best = i } }
+            .Some(from[best].clone())
+        }
+        .Week => {
+            let best = 0
+            let target = 7 * smooth.date.DAY
+            for i in 1..from.len() {
+                let a = iabs(from[i].length - target)
+                let b = iabs(from[best].length - target)
+                if a < b { best = i }
+            }
+            .Some(from[best].clone())
+        }
+    }
+}
+
+/// Where each account is shown. Unless told otherwise, the first account of each of the first three
+/// services is on the bar.
+pub fn seats(cfg: smooth.config.Ai, plans: Vec<Plan>) -> Vec<smooth.config.Seat> {
+    let makers: Vec<str> = Vec.new()
+    let out: Vec<smooth.config.Seat> = Vec.new()
+    for p in plans {
+        let first = !makers.contains(p.maker)
+        if first { makers.push(p.maker.clone()) }
+        let def = if first && makers.len() <= 3 { smooth.config.Seat.Bar } else { smooth.config.Seat.Panel }
+        let chosen = match cfg.accounts.get_view(p.id.clone()) {
+            .Some(s) => smooth.config.seat_of(s.clone()) ?? def,
+            .None => def,
+        }
+        out.push(chosen)
+    }
+    out
+}
+
+/// The same account can be read in more than one way: keep the newest numbers, in the order of first sight.
+pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
+    let out: Vec<Plan> = Vec.new()
+    for p in all {
+        let found = -1
+        for i in 0..out.len() { if out[i].id == p.id { found = i.to_i64(); break } }
+        if found >= 0 {
+            let i = found.to_u64()
+            if p.seen > out[i].seen { out[i] = p.clone() }
+        } else {
+            out.push(p.clone())
+        }
+    }
+    out
+}
+
+fn num(v: smooth.jdom.J, keys: [str]) -> Option<f64> {
+    for k in keys {
+        if v.get(k.clone()) is .Some(x) {
+            if x.as_f64() is .Some(n) { return .Some(n) }
+        }
+    }
+    .None
+}
+
+/// Whole seconds, within reason: what is read may be anything.
+fn secs(n: f64) -> i64 {
+    std.f64.clamp(n, 0.0, 1e11).to_i64()
+}
+
+fn length(minutes: Option<f64>) -> i64 {
+    secs((minutes ?? 0.0) * 60.0)
+}
+
+fn moment(v: smooth.jdom.J) -> Option<i64> {
+    match v {
+        .Num { v: n } => .Some(secs(if n > 1e11 { n / 1000.0 } else { n })),
+        .Str { v: s } => {
+            if s.len() < 10 || !s.is_char_boundary(10) { return .None }
+            let .Some(day) = smooth.date.Date.parse(s[0..10].clone()) else { return .None }
+            let t = day.days() * smooth.date.DAY
+            if s.len() > 10 {
+                if s.len() < 19 || !s.is_char_boundary(11) || !s.is_char_boundary(13) || !s.is_char_boundary(14) || !s.is_char_boundary(16) || !s.is_char_boundary(17) || !s.is_char_boundary(19) { return .None }
+                let .Some(h) = smooth.date.parse_i64_opt(s[11..13].clone()) else { return .None }
+                let .Some(mi) = smooth.date.parse_i64_opt(s[14..16].clone()) else { return .None }
+                let so = smooth.date.parse_i64_opt(s[17..19].clone()) ?? 0
+                t += h * 3600 + mi * 60 + so
+            }
+            // `+02:00` at the end.
+            if s.len() > 19 && s.len() >= 6 && s.is_char_boundary(s.len() - 6) {
+                let z = s[s.len() - 6 .. s.len()].clone()
+                if z.len() == 6 {
+                    let c0 = z.byte(0)
+                    if (c0 == 43 || c0 == 45) && z.byte(3) == 58 {
+                        let .Some(zh) = smooth.date.parse_i64_opt(z[1..3].clone()) else { return .None }
+                        let .Some(zm) = smooth.date.parse_i64_opt(z[4..6].clone()) else { return .None }
+                        let away = zh * 3600 + zm * 60
+                        if c0 == 45 { t += away } else { t -= away }
+                    }
+                }
+            }
+            .Some(t)
+        }
+        _ => .None,
+    }
+}
+
+/// What Claude Code passes to a status line command on stdin.
+pub fn claude(json: str, seen: i64) -> Option<Plan> {
+    let .Some(v) = smooth.jdom.parse(json) else { return .None }
+    let .Some(limits) = v.get("rate_limits") else { return .None }
+    let windows: Vec<Window> = Vec.new()
+    if limits.get("five_hour") is .Some(w) {
+        if num(w.clone(), ["used_percentage"]) is .Some(used) {
+            if num(w.clone(), ["resets_at"]) is .Some(res) {
+                windows.push(Window { label: "", used, resets_at: secs(res), length: 5 * 3600 })
+            }
+        }
+    }
+    if limits.get("seven_day") is .Some(w) {
+        if num(w.clone(), ["used_percentage"]) is .Some(used) {
+            if num(w.clone(), ["resets_at"]) is .Some(res) {
+                windows.push(Window { label: "", used, resets_at: secs(res), length: 7 * smooth.date.DAY })
+            }
+        }
+    }
+    if windows.len() == 0 { return .None }
+    .Some(Plan { id: "claude", name: "Claude", maker: "Claude", windows, seen, spare: 0 })
+}
+
+/// The last limits recorded in a Codex session file (one JSON object per line).
+pub fn codex(jsonl: str, seen: i64) -> Option<Plan> {
+    let lines = jsonl.lines()
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        let line = lines[i]
+        if !line.contains("rate_limits") { continue }
+        let .Some(v) = smooth.jdom.parse(line.clone()) else { continue }
+        let limits = match v.get("payload") {
+            .Some(pl) => match pl.get("rate_limits") { .Some(l) => Option.Some(l), .None => v.get("rate_limits") },
+            .None => v.get("rate_limits"),
+        }
+        let .Some(lim) = limits else { continue }
+        let windows: Vec<Window> = Vec.new()
+        let keys: [str; 2] = ["primary", "secondary"]
+        for k in keys {
+            let .Some(w) = lim.get(k.clone()) else { continue }
+            if !w.is_object() { continue }
+            let long = match num(w.clone(), ["window_minutes"]) {
+                .Some(m) => length(.Some(m)),
+                .None => if k == "primary" { 5 * 3600 } else { 7 * smooth.date.DAY },
+            }
+            let resets_at = match num(w.clone(), ["resets_at", "resetsAt", "reset_at"]) {
+                .Some(r) => secs(r),
+                .None => match num(w.clone(), ["resets_in_seconds"]) { .Some(t) => seen + secs(t), .None => continue },
+            }
+            let .Some(used) = num(w.clone(), ["used_percent", "usedPercent"]) else { continue }
+            windows.push(Window { label: "", used, resets_at, length: long })
+        }
+        let _ = windows
+        if windows.len() > 0 {
+            return .Some(Plan { id: "codex", name: "Codex", maker: "Codex", windows, seen, spare: 0 })
+        }
+    }
+    .None
+}
+
+/// One of the files in which T3 Code keeps what it knows about a provider.
+pub fn t3(json: str) -> Option<Plan> {
+    let .Some(v) = smooth.jdom.parse(json) else { return .None }
+    if v.get("enabled") is .Some(.Bool { v: false }) { return .None }
+    let .Some(limits) = v.get("usageLimits") else { return .None }
+    let .Some(wl) = limits.get("windows") else { return .None }
+    let .Arr { items } = wl else { return .None }
+    let windows: Vec<Window> = Vec.new()
+    for w in items {
+        let label = match w.get("label") { .Some(l) => l.as_str() ?? "", .None => "" }
+        let lbl = if label == "" || label == "Session" || label == "Weekly" || label == "Monthly" || label == "Overall" { "" } else { label.clone() }
+        let .Some(used) = num(w.clone(), ["usedPercent"]) else { continue }
+        let resets_at = match w.get("resetsAt") { .Some(r) => moment(r) ?? 0, .None => 0 }
+        let len = length(num(w.clone(), ["windowDurationMins"]))
+        windows.push(Window { label: lbl, used, resets_at, length: len })
+    }
+    let driver = match v.get("driver") { .Some(d) => d.as_str() ?? "", .None => "" }
+    let instance = match v.get("instanceId") { .Some(d) => d.as_str() ?? "", .None => "" }
+    let maker = if driver == "claudeAgent" { "Claude".clone() }
+        else if driver == "opencode" { "OpenCode".clone() }
+        else { smooth.i18n.capital(driver) }
+    let id = if instance == "claudeAgent" { "claude".clone() }
+        else if instance == "" { driver.clone() }
+        else { instance.clone() }
+    if windows.len() == 0 || id.is_empty() { return .None }
+    let display = match v.get("displayName") { .Some(d) => d.as_str() ?? "", .None => "" }
+    let name = if display.is_empty() { maker.clone() } else { display }
+    let seen = match limits.get("checkedAt") { .Some(c) => moment(c) ?? 0, .None => 0 }
+    let spare: u64 = match limits.get("resetCredits") {
+        .Some(rc) => match rc.get("availableCount") { .Some(a) => a.as_u64() ?? 0, .None => 0 },
+        .None => 0,
+    }
+    .Some(Plan { id, name, maker, windows, seen, spare })
+}
+
+/// Numbers somebody writes down for us: one account, a list of them, or `{"accounts": […]}`.
+pub fn own(json: str, from: str, seen_in: i64) -> Vec<Plan> {
+    let out: Vec<Plan> = Vec.new()
+    if t3(json.clone()) is .Some(p) {
+        out.push(p)
+        return out
+    }
+    let .Some(v) = smooth.jdom.parse(json) else { return out }
+    let list: Vec<smooth.jdom.J> = Vec.new()
+    let root = match v.get("accounts") { .Some(a) => a, .None => v.clone() }
+    match root {
+        .Arr { items } => { for it in items { list.push(it.clone()) } }
+        other => list.push(other),
+    }
+    for item in list {
+        let name_opt: Option<str> = match item.get("name") { .Some(n) => n.as_str(), .None => Option.None }
+        let .Some(name) = name_opt else { continue }
+        let .Some(wl) = item.get("windows") else { continue }
+        let .Arr { items: ws } = wl else { continue }
+        let windows: Vec<Window> = Vec.new()
+        for w in ws {
+            let .Some(raw_used) = num(w.clone(), ["used"]) else { continue }
+            let of = match num(w.clone(), ["of"]) { .Some(o) => if o > 0.0 { o } else { 100.0 }, .None => 100.0 }
+            let used = std.f64.clamp(raw_used / of * 100.0, 0.0, 100.0)
+            let label = match w.get("label") { .Some(l) => l.as_str() ?? "", .None => "" }
+            let resets_at = match w.get("resets_at") { .Some(r) => moment(r) ?? 0, .None => 0 }
+            let len = length(num(w.clone(), ["minutes"]))
+            windows.push(Window { label, used, resets_at, length: len })
+        }
+        if windows.len() == 0 { continue }
+        let seen = match item.get("seen") { .Some(s) => moment(s) ?? seen_in, .None => seen_in }
+        out.push(Plan { id: format_id(from, name.clone()), maker: name.clone(), name: name.clone(), windows, seen, spare: 0 })
+    }
+    out
+}
+
+fn format_id(from: str, name: str) -> str {
+    let out = from.clone()
+    out.push("#")
+    out.push(name)
+    out
+}

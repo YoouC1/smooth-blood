@@ -1,0 +1,134 @@
+namespace store_tests
+
+fn exists_in(p: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(p)? } catch { _ => false }
+}
+
+test "kept timer goes on" {
+    let t = smooth.store.KeptTimer { total: 600, left: 90000, at: 1000, paused: false, focus: true }
+    assert t.now(1002) == .Some(88000)
+    assert t.now(990) == .Some(90000)
+    assert t.now(1090).is_none()
+    let p = smooth.store.KeptTimer { total: 600, left: 90000, at: 1000, paused: true, focus: true }
+    assert p.now(5000) == .Some(90000)
+    let z = smooth.store.KeptTimer { total: 0, left: 0, at: 0, paused: false, focus: false }
+    assert z.now(0).is_none()
+}
+
+test "screen time adds and sorts" {
+    // temporary debug
+    let s = smooth.store.ScreenTime.default()
+    let d = smooth.date.Date.new(2026, 12, 24)
+    s.add(d.add(-100), "Old", 5)
+    s.add(d, "Edge", 60)
+    s.add(d, "Notepad", 90)
+    s.add(d, "Edge", 60)
+    let top = s.top(d, 1)
+    assert s.total(d) == 210
+    assert top.len() == 1 && top[0].0 == "Edge" && top[0].1 == 120
+    assert s.days.len() == 1
+}
+
+test "atomic files and broken json are kept" {
+    provide { std.sys.MemFs } {
+    let dir = "/tmp/smooth-blood-test-store"
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+    let p = std.path.join(dir, "todos.json")
+    let todos: Vec<smooth.store.Todo> = Vec.new()
+    todos.push(smooth.store.Todo { text: "x", done: true, day: smooth.date.Date.new(2026, 1, 2) })
+    let _ = smooth.store.save(p.clone(), todos)
+    let todo_default: Vec<smooth.store.Todo> = Vec.new()
+    let back = smooth.store.load(p.clone(), todo_default)
+    assert back.len() == 1 && back[0].text == "x" && back[0].done
+    let bad = std.path.join(dir, "bad.json")
+    let _ = smooth.store.write_atomic(bad.clone(), "{oops")
+    let empty_default: Vec<smooth.store.Todo> = Vec.new()
+    let empty = smooth.store.load(bad.clone(), empty_default)
+    assert empty.len() == 0
+    assert exists_in(std.path.join(dir, "bad.bad"))
+    let text = std.path.join(dir, "text.txt")
+    assert smooth.store.read(text.clone()).is_none()
+    let _ = try { std.sys.Fs.write(text.clone(), [0xEFu8, 0xBB, 0xBF, 0xC5, 0xBB])?; 0u64 } catch { _ => 0 }
+    assert smooth.store.read(text) == .Some("Ż")
+    }
+}
+
+test "utf16 and invalid utf8 reads" {
+    provide { std.sys.MemFs } {
+    let dir = "/tmp/smooth-blood-test-read"
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+    let p = std.path.join(dir, "u16.txt")
+    let bytes: Vec<u8> = [0xFF, 0xFE, 0x7B, 0x01, 0x61, 0x00]
+    let _ = try { std.sys.Fs.write(p.clone(), bytes)?; 0u64 } catch { _ => 0 }
+    assert smooth.store.read(p) == .Some("Ża")
+    let q = std.path.join(dir, "bad.txt")
+    let bad: Vec<u8> = [0x61, 0x20, 0x3D, 0x20, 0xAF]
+    let _ = try { std.sys.Fs.write(q.clone(), bad)?; 0u64 } catch { _ => 0 }
+    let got = smooth.store.read(q)
+    assert got.is_some() && exists_in(std.path.join(dir, "bad.bad"))
+    }
+}
+
+test "config saves, loads and keeps a broken file" {
+    provide { std.sys.MemFs } {
+    let dir = "/tmp/smooth-blood-test-cfg"
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+    let p = std.path.join(dir, "config.toml")
+    let c = smooth.config.Config.default()
+    c.bar.labels = false
+    c.look.tint = 0.8
+    assert c.save(p.clone())
+    let back = smooth.config.Config.load(p.clone())
+    assert !back.bar.labels && back.look.tint == 0.8
+    let _ = smooth.store.write_atomic(p.clone(), "[look\ntint = 0.5")
+    let bad = smooth.config.Config.load(p.clone())
+    assert bad.look.tint == 0.62
+    assert exists_in(std.path.join(dir, "config.toml.broken.toml"))
+    }
+}
+
+fn row(id: str, status: str) -> smooth.agents.Row {
+    smooth.agents.Row { id: id.clone(), title: id.clone(), run: "1".clone(), status: status.clone(), ..smooth.agents.Row.default() }
+}
+
+fn one_phase(r: smooth.agents.Row) -> smooth.agents.Phase {
+    let a = smooth.agents.agents([r.clone()])
+    if a.len() > 0 { a[0].phase } else { .Idle }
+}
+
+test "agents phases" {
+    assert one_phase(row("a", "running")) is .Working
+    assert one_phase(row("a", "completed")) is .Done
+    assert one_phase(row("a", "failed")) is .Failed
+    assert one_phase(row("a", "interrupted")) is .Idle
+    let q = smooth.agents.Row { request: "user_input", ..row("a", "running") }
+    assert one_phase(q) is .Question
+    let ap = smooth.agents.Row { request: "command", ..row("a", "running") }
+    assert one_phase(ap) is .Approval
+    let ar = smooth.agents.Row { request: "auth_refresh", ..row("a", "running") }
+    assert one_phase(ar) is .Working
+    let qd = smooth.agents.Row { queued: true, ..row("a", "completed") }
+    assert one_phase(qd) is .Working
+    let sub = smooth.agents.Row { background: "[{\"taskId\":\"x\",\"kind\":\"subagent\"}]", ..row("a", "completed") }
+    assert one_phase(sub) is .Working
+    let need = smooth.agents.Row { background: "[{\"taskId\":\"x\",\"kind\":\"command\",\"needsUserAction\":true}]", ..row("a", "completed") }
+    assert one_phase(need) is .Question
+    let quiet = smooth.agents.Row { background: "[{\"taskId\":\"x\",\"kind\":\"command\"}]", ..row("a", "completed") }
+    assert one_phase(quiet) is .Done
+}
+
+test "agents bubble helpers and news" {
+    let a = row("a", "running")
+    let b = smooth.agents.Row { parent: "a", ..row("b", "running") }
+    let c = smooth.agents.Row { parent: "b", request: "command", ..row("c", "running") }
+    let v = smooth.agents.agents([a.clone(), b, c])
+    assert v.len() == 1 && v[0].phase is .Approval && v[0].title == "a"
+    let circle = smooth.agents.Row { parent: "c", ..row("b", "running") }
+    let asks = smooth.agents.Row { parent: "b", request: "command", ..row("c", "running") }
+    assert smooth.agents.agents([circle, asks]).len() == 0
+    let r1 = smooth.agents.agents([smooth.agents.Row { run: "1", ..row("a", "running") }])
+    let r2 = smooth.agents.agents([smooth.agents.Row { run: "1", ..row("a", "completed") }])
+    assert smooth.agents.news(r1.clone(), r2.clone()).len() == 1
+    assert smooth.agents.news(r2.clone(), r2.clone()).len() == 0
+    assert smooth.agents.news(Vec.new(), r2.clone()).len() == 0
+}

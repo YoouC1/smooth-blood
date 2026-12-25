@@ -1,0 +1,113 @@
+/// What Windows does not tell about a notification, taken from its original text (XML).
+/// Port of `crates/core/src/toast.rs`.
+namespace smooth.toast
+
+/// A picture shown beside the words, usually whoever wrote them.
+@derive(std.Eq)
+pub struct Face {
+    pub path: str,
+    pub round: bool,
+}
+
+/// The picture that stands in for the app's icon, if it is a file on this PC.
+pub fn face(xml: str) -> Option<Face> {
+    let rest = xml.clone()
+    while smooth.quickadd.find_opt(rest.clone(), "<image") is .Some(i) {
+        rest = rest[i + 6 .. rest.len()].clone()
+        let .Some(gt) = smooth.quickadd.find_opt(rest.clone(), ">") else { return .None }
+        let tag = rest[..gt].clone()
+        if attr(tag.clone(), "placement") is .Some(p) && eq_ignore(p, "appLogoOverride") {
+            let src = attr(tag.clone(), "src")?
+            let .Some(path) = file(src) else { return .None }
+            let round = attr(tag.clone(), "hint-crop") is .Some(c) && eq_ignore(c, "circle")
+            return .Some(Face { path, round })
+        }
+    }
+    .None
+}
+
+fn eq_ignore(a: str, b: str) -> bool {
+    a.lower() == b.lower()
+}
+
+fn attr(tag: str, name: str) -> Option<str> {
+    let i = 0
+    while i + name.len() <= tag.len() {
+        let same = true
+        for k in 0..name.len() {
+            if tag.byte(i + k) != name.byte(k) { same = false }
+        }
+        if same {
+            let boundary = i == 0 || tag.byte(i - 1) == 32 || tag.byte(i - 1) == 9 || tag.byte(i - 1) == 10 || tag.byte(i - 1) == 47
+            if boundary {
+                let k = i + name.len()
+                while k < tag.len() && (tag.byte(k) == 32 || tag.byte(k) == 9) { k += 1 }
+                if k < tag.len() && tag.byte(k) == 61 {
+                    k += 1
+                    while k < tag.len() && (tag.byte(k) == 32 || tag.byte(k) == 9) { k += 1 }
+                    if k < tag.len() {
+                        let q = tag.byte(k)
+                        if q == 34 || q == 39 {
+                            k += 1
+                            let start = k
+                            while k < tag.len() && tag.byte(k) != q { k += 1 }
+                            if k < tag.len() { return .Some(plain(tag[start..k].clone())) }
+                            return .None
+                        }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+fn plain(s: str) -> str {
+    s.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// `C:\…` or `file:///C:/…`. Whatever would have to be fetched is left alone.
+fn file(src: str) -> Option<str> {
+    let p = src.clone()
+    if src.len() >= 5 && src.is_char_boundary(5) && eq_ignore(src[..5].clone(), "file:") {
+        let k = 5
+        while k < src.len() && src.byte(k) == 47 { k += 1 }
+        p = decode(src[k..src.len()].clone())
+    }
+    let p = p.replace("/", "\\")
+    if p.len() > 3 && is_alpha(p.byte(0)) && p.byte(1) == 58 && p.byte(2) == 92 {
+        .Some(p)
+    } else {
+        .None
+    }
+}
+
+fn is_alpha(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+}
+
+fn hexval(c: u8) -> Option<u8> {
+    if c >= 48 && c <= 57 { .Some(c - 48) }
+    else if c >= 65 && c <= 70 { .Some(c - 55) }
+    else if c >= 97 && c <= 102 { .Some(c - 87) }
+    else { .None }
+}
+
+fn decode(s: str) -> str {
+    let bytes: Vec<u8> = Vec.new()
+    let i = 0
+    while i < s.len() {
+        if s.byte(i) == 37 && i + 2 < s.len() {
+            if hexval(s.byte(i + 1)) is .Some(hi) && hexval(s.byte(i + 2)) is .Some(lo) {
+                bytes.push(hi * 16 + lo)
+                i += 3
+                continue
+            }
+        }
+        bytes.push(s.byte(i))
+        i += 1
+    }
+    std.text.from_utf8(bytes) catch { _ => s.clone() }
+}
+

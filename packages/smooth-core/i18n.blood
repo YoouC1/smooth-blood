@@ -1,0 +1,107 @@
+/// English is the source language; the key is the English text itself.
+/// Port of `crates/core/src/i18n.rs`. `polish` is passed explicitly instead of a
+/// process-wide flag so tests can run either language.
+namespace smooth.i18n
+
+pub fn tr(polish: bool, en: str) -> str {
+    if polish {
+        smooth.pl.lookup(en) ?? en.clone()
+    } else {
+        en.clone()
+    }
+}
+
+pub fn known(en: str) -> bool {
+    smooth.pl.lookup(en) is .Some(_)
+}
+
+/// `n` of something, with Polish plural forms: `plural(5, "app", "apps", ["aplikacja", "aplikacje", "aplikacji"])`.
+pub fn plural(polish: bool, n: u64, one: str, many: str, pl: [str; 3]) -> str {
+    let out = smooth.calc.show_u64(n)
+    out.push(" ")
+    if polish {
+        let t = n % 100
+        let word = if n == 1 {
+            pl[0]
+        } else if n % 10 >= 2 && n % 10 <= 4 && !(t >= 12 && t <= 14) {
+            pl[1]
+        } else {
+            pl[2]
+        }
+        out.push(word)
+    } else if n == 1 {
+        out.push(one)
+    } else {
+        out.push(many)
+    }
+    out
+}
+
+const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+const MONTHS_PL: [str; 12] = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"]
+const MONTHS_PL_NOM: [str; 12] = ["Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec", "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień"]
+const DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const DAYS_PL: [str; 7] = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"]
+const SHORT_PL: [str; 7] = ["pon.", "wt.", "śr.", "czw.", "pt.", "sob.", "niedz."]
+const SHORT_EN: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+pub fn weekday(polish: bool, w: u64) -> str {
+    let i = w % 7
+    if polish { DAYS_PL[i].clone() } else { DAYS[i].clone() }
+}
+
+pub fn weekday_short(polish: bool, w: u64) -> str {
+    let i = w % 7
+    if polish { SHORT_PL[i].clone() } else { SHORT_EN[i].clone() }
+}
+
+pub fn month(polish: bool, m: i64) -> str {
+    let i = (std.num.max(m, 1) - 1) % 12
+    let k = i.to_u64()
+    if polish { MONTHS_PL_NOM[k].clone() } else { MONTHS[k].clone() }
+}
+
+/// Polish names of days are written small, but not at the beginning of a line.
+pub fn capital(s: str) -> str {
+    let out = ""
+    let first = true
+    for c in s.chars() {
+        if first {
+            first = false
+            if c >= 97 && c <= 122 { out.push_scalar(c - 32) }
+            else if c == 0x105 { out.push_scalar(0x104) }
+            else if c == 0x107 { out.push_scalar(0x106) }
+            else if c == 0x119 { out.push_scalar(0x118) }
+            else if c == 0x142 { out.push_scalar(0x141) }
+            else if c == 0x144 { out.push_scalar(0x143) }
+            else if c == 0xF3 { out.push_scalar(0xD3) }
+            else if c == 0x15B { out.push_scalar(0x15A) }
+            else if c == 0x17A { out.push_scalar(0x179) }
+            else if c == 0x17C { out.push_scalar(0x17B) }
+            else { out.push_scalar(c) }
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+/// `Thursday, December 24` / `czwartek, 24 grudnia`.
+pub fn long_date(polish: bool, d: smooth.date.Date) -> str {
+    let i = ((std.num.max(d.m, 1) - 1) % 12).to_u64()
+    let out = ""
+    if polish {
+        out.push(weekday(true, d.weekday().to_u64()))
+        out.push(", ")
+        out.push(smooth.calc.show_i64(d.d))
+        out.push(" ")
+        out.push(MONTHS_PL[i].clone())
+    } else {
+        out.push(weekday(false, d.weekday().to_u64()))
+        out.push(", ")
+        out.push(MONTHS[i].clone())
+        out.push(" ")
+        out.push(smooth.calc.show_i64(d.d))
+    }
+    out
+}

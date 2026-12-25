@@ -1,0 +1,164 @@
+/// A single-line text field without the drawing. Positions count characters, not bytes.
+/// Port of `crates/core/src/edit.rs`.
+namespace smooth.edit
+
+@derive(Copy, std.Eq)
+pub enum Move {
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    Start,
+    End,
+}
+
+pub struct TextBox {
+    priv chars: Vec<std.text.Char>,
+    pub caret: u64,
+    /// The other end of the selection.
+    pub anchor: u64,
+}
+
+pub fn TextBox.new(text: str) -> TextBox {
+    let cs: Vec<std.text.Char> = Vec.new()
+    for c in text.chars() { cs.push(c) }
+    let n = cs.len()
+    TextBox { chars: cs, caret: n, anchor: n }
+}
+
+pub fn TextBox.empty() -> TextBox {
+    TextBox { chars: Vec.new(), caret: 0, anchor: 0 }
+}
+
+pub fn TextBox.len(t: TextBox) -> u64 {
+    t.chars.len()
+}
+
+pub fn TextBox.is_empty(t: TextBox) -> bool {
+    t.chars.len() == 0
+}
+
+pub fn TextBox.text(t: TextBox) -> str {
+    let out = ""
+    for c in t.chars { out.push_scalar(c) }
+    out
+}
+
+pub fn TextBox.set(mut t: TextBox, text: str) {
+    t = TextBox.new(text)
+}
+
+pub fn TextBox.selection(t: TextBox) -> (u64, u64) {
+    (std.num.min(t.caret, t.anchor), std.num.max(t.caret, t.anchor))
+}
+
+pub fn TextBox.selected(t: TextBox) -> str {
+    let (a, b) = t.selection()
+    let out = ""
+    for i in a..b { out.push_scalar(t.chars[i]) }
+    out
+}
+
+/// The text before a position, for measuring.
+pub fn TextBox.before(t: TextBox, at: u64) -> str {
+    let out = ""
+    for i in 0..std.num.min(at, t.chars.len()) { out.push_scalar(t.chars[i]) }
+    out
+}
+
+fn TextBox.replace(mut t: TextBox, a: u64, b: u64, with: Vec<std.text.Char>) {
+    let next: Vec<std.text.Char> = Vec.new()
+    for i in 0..a { next.push(t.chars[i]) }
+    for c in with { next.push(c) }
+    for i in b..t.chars.len() { next.push(t.chars[i]) }
+    t.chars = next
+    t.caret = a + with.len()
+    t.anchor = t.caret
+}
+
+pub fn TextBox.insert(mut t: TextBox, s: str) {
+    // One line only: pasted line breaks become spaces.
+    let trimmed = s.clone()
+    if trimmed.ends_with("\r\n") { trimmed = s[..s.len() - 2].clone() }
+    else if trimmed.ends_with("\n") || trimmed.ends_with("\r") { trimmed = s[..s.len() - 1].clone() }
+    let clean: Vec<std.text.Char> = Vec.new()
+    let sp: std.text.Char = ' '
+    let cr = false
+    for c in trimmed.chars() {
+        if c == '\r' { cr = true; continue }
+        if cr {
+            cr = false
+            if c == '\n' { clean.push(sp); continue }
+            clean.push(sp)
+        }
+        if c == 10 || c < 32 { clean.push(sp) } else { clean.push(c) }
+    }
+    let (a, b) = t.selection()
+    // Nothing that is typed here is longer; a whole log pasted by mistake is.
+    let most: u64 = 2000
+    let room = most - (t.chars.len() - (b - a))
+    let kept: Vec<std.text.Char> = Vec.new()
+    for i in 0..std.num.min(clean.len(), room) { kept.push(clean[i]) }
+    t.replace(a, b, kept)
+}
+
+fn TextBox.to(t: TextBox, m: Move) -> u64 {
+    let n = t.chars.len()
+    let i = t.caret
+    match m {
+        .Left => i - if i > 0 { 1 } else { 0 },
+        .Right => std.num.min(i + 1, n),
+        .Start => 0,
+        .End => n,
+        .WordLeft => {
+            let k = i
+            while k > 0 && is_ws(t.chars[k - 1]) { k -= 1 }
+            while k > 0 && !is_ws(t.chars[k - 1]) { k -= 1 }
+            k
+        }
+        .WordRight => {
+            let k = i
+            while k < n && !is_ws(t.chars[k]) { k += 1 }
+            while k < n && is_ws(t.chars[k]) { k += 1 }
+            k
+        }
+    }
+}
+
+fn is_ws(c: std.text.Char) -> bool {
+    c == 32 || c == 9 || c == 10 || c == 13
+}
+
+pub fn TextBox.go(mut t: TextBox, m: Move, select: bool) {
+    let (a, b) = t.selection()
+    let target = t.to(m)
+    if !select && a != b {
+        if m is .Left { target = a }
+        if m is .Right { target = b }
+    }
+    t.caret = target
+    if !select { t.anchor = t.caret }
+}
+
+pub fn TextBox.place(mut t: TextBox, at: u64, select: bool) {
+    t.caret = std.num.min(at, t.chars.len())
+    if !select { t.anchor = t.caret }
+}
+
+pub fn TextBox.select_all(mut t: TextBox) {
+    t.anchor = 0
+    t.caret = t.chars.len()
+}
+
+/// Delete the selection, or what `m` jumps over.
+pub fn TextBox.delete(mut t: TextBox, m: Move) {
+    let (a, b) = t.selection()
+    if a != b {
+        t.replace(a, b, Vec.new())
+        return
+    }
+    let target = t.to(m)
+    let lo = std.num.min(target, t.caret)
+    let hi = std.num.max(target, t.caret)
+    t.replace(lo, hi, Vec.new())
+}

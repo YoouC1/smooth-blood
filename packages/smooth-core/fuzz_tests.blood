@@ -1,0 +1,150 @@
+/// Damaged versions of what the parsers expect, in the spirit of the reference's `garbage.rs`.
+/// None may crash or run for long: what they read comes from the network, other programs and people.
+namespace fuzz_tests
+
+struct Dice {
+    pub s: u64,
+}
+
+fn Dice.roll(mut d: Dice, n: u64) -> u64 {
+    d.s ^= d.s << 13
+    d.s ^= d.s >> 7
+    d.s ^= d.s << 17
+    d.s % std.num.max(n, 1)
+}
+
+fn damage(seed: str, mut d: Dice) -> str {
+    let bits: [str; 22] = ["€", "ż", "😀", "\u{0}", "\u{301}", "-", "9999999999999999999", "\"", ":", ";", "=", ",", "\n", "", " ", "0", "{", "[", "(", "^", "e", "."]
+    let c: Vec<std.text.Char> = Vec.new()
+    for ch in seed.chars() { c.push(ch) }
+    let rounds = 1 + d.roll(4)
+    for _ in 0..rounds {
+        let at = d.roll(c.len() + 1)
+        match d.roll(4) {
+            0 => { let sp: std.text.Char = ' '; while c.len() > at { let _ = c.pop() ?? sp } }
+            1 => { if at < c.len() { let sp: std.text.Char = ' '; let _ = c.remove(at) catch { _ => sp } } }
+            2 => {
+                if at < c.len() {
+                    let to = std.num.min(at + d.roll(12), c.len())
+                    let piece: Vec<std.text.Char> = Vec.new()
+                    for k in at..to { piece.push(c[k]) }
+                    for k in 0..piece.len() { try { c.insert(at + k, piece[k])? } catch { _ => () } }
+                }
+            }
+            _ => {
+                let add = bits[d.roll(22)]
+                let k = at
+                for ch in add.chars() { try { c.insert(k, ch)? } catch { _ => () }; k += 1 }
+            }
+        }
+    }
+    let out = ""
+    for ch in c { out.push_scalar(ch) }
+    out
+}
+
+test "garbage calendars" (seed: u64) {
+    let d = Dice { s: 0x9E3779B97F4A7C15 ^ seed }
+    let from = smooth.date.Date.new(2026, 12, 1)
+    let to = smooth.date.Date.new(2027, 2, 1)
+    let seeds: [str; 3] = [
+        "BEGIN:VEVENT\nUID:a\nSUMMARY:Stand\\, up\nDTSTART;TZID=Europe/Warsaw:20261130T093000\nDTEND:20261130T100000Z\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,-1FR;UNTIL=20270101\nEXDATE:20261225T093000\nEND:VEVENT",
+        "BEGIN:VEVENT\nSUMMARY:x\nDTSTART;VALUE=DATE:19900315\nDURATION:P1DT2H\nRRULE:FREQ=MONTHLY;COUNT=400;BYDAY=2TU\nRECURRENCE-ID:20261223T093000\nEND:VEVENT",
+        "BEGIN:VEVENT\nDTSTART:20260101\nRRULE:FREQ=DAILY\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART:20240229\nRRULE:FREQ=YEARLY\nEND:VEVENT",
+    ]
+    for s in seeds {
+        let _ = smooth.ics.events(s, from, to, { x => x + 3600 })
+        for _ in 0..200 {
+            let bad = damage(s, mut d)
+            let _ = smooth.ics.events(bad, from, to, { x => x + 3600 })
+        }
+    }
+}
+
+test "garbage network answers" (seed: u64) {
+    let d = Dice { s: 0x9E3779B97F4A7C15 ^ seed }
+    let seed = "{\"results\":[{\"name\":\"London\",\"latitude\":51.5,\"longitude\":-0.1,\"country\":\"UK\",\"admin1\":\"England\"}]}"
+    for _ in 0..200 { let _ = smooth.feeds.towns(damage(seed, mut d)) }
+    let w = "{\"current\":{\"temperature_2m\":1.5,\"apparent_temperature\":-2,\"relative_humidity_2m\":80,\"wind_speed_10m\":12,\"weather_code\":3,\"is_day\":1},\"hourly\":{\"time\":[\"2026-12-24T00:00\"],\"temperature_2m\":[1],\"weather_code\":[61],\"precipitation_probability\":[40]},\"daily\":{\"time\":[\"2026-12-24\"],\"temperature_2m_min\":[0],\"temperature_2m_max\":[4],\"weather_code\":[0]}}"
+    for _ in 0..200 { let _ = smooth.feeds.weather(damage(w, mut d)) }
+    let h = "<td data-date=\"2026-12-24\" id=\"c-1\" data-level=\"2\"></td><tool-tip for=\"c-1\">13 contributions on December 24th.</tool-tip>"
+    for _ in 0..200 { let _ = smooth.feeds.contributions(damage(h, mut d)) }
+    let v = "\"libraryfolders\"\n{\n \"0\"\n {\n  \"path\"\t\t\"C:\\\\Games\"\n }\n}"
+    for _ in 0..200 { assert smooth.feeds.vdf(damage(v, mut d), "path").len() < 100 }
+}
+
+test "garbage releases" (seed: u64) {
+    let d = Dice { s: 0x9E3779B97F4A7C15 ^ seed }
+    let seed = "{\"tag_name\":\"v0.3.0\",\"html_url\":\"https://github.com/fursonek/smooth/releases/tag/v0.3.0\",\"body\":\"Hi\\n## New\\n- **a** [b](c) `d`\\n  e\",\"assets\":[{\"name\":\"smooth.exe\",\"size\":3000000,\"digest\":\"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\"url\":\"https://api.github.com/repos/fursonek/smooth/releases/assets/1\",\"browser_download_url\":\"https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe\"}]}"
+    for _ in 0..200 { let _ = smooth.release.read(damage(seed, mut d)) }
+}
+
+test "garbage plan limits" (seed: u64) {
+    let d = Dice { s: 0x9E3779B97F4A7C15 ^ seed }
+    let claude = "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":58.2,\"resets_at\":1782300000},\"seven_day\":{\"used_percentage\":34,\"resets_at\":1782900000}},\"model\":{\"display_name\":\"x\"}}"
+    for _ in 0..200 {
+        if smooth.usage.claude(damage(claude, mut d), 1782290000) is .Some(p) {
+            for w in p.windows { let _ = (w.current(1782290000), w.runs_out(1782290000), w.gone(1782290000)) }
+        }
+    }
+    let own = "[{\"name\":\"Budget\",\"windows\":[{\"label\":\"Tokens\",\"used\":40,\"of\":200,\"resets_at\":\"2027-02-01T00:00:00+02:00\",\"minutes\":43200}]}]"
+    for _ in 0..200 { let _ = smooth.usage.own(damage(own, mut d), "file", 0) }
+    let codex = "{\"timestamp\":\"2026-12-24T10:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":81.0,\"window_minutes\":300,\"resets_at\":1782300000},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":4000},\"plan_type\":\"plus\"}}}"
+    for _ in 0..200 { let _ = smooth.usage.codex(damage(codex, mut d), 0) }
+    let toast = "<toast><visual><image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"file:///C%3A/a%C4%85.png\"/></visual></toast>"
+    for _ in 0..200 { let _ = smooth.toast.face(damage(toast, mut d)) }
+}
+
+test "garbage typed text" (seed: u64) {
+    let d = Dice { s: 0x9E3779B97F4A7C15 ^ seed }
+    let today = smooth.date.Date.new(2026, 12, 24)
+    let texts: [str; 4] = ["Dentist at 3 pm tomorrow", "Dentysta jutro o 15:30", "Obiad w czwartek 12.00", "1h 30m"]
+    for t in texts {
+        let _ = (smooth.quickadd.parse(t, today), smooth.quickadd.duration(t))
+        for _ in 0..100 {
+            let bad = damage(t, mut d)
+            let _ = (smooth.quickadd.parse(bad, today), smooth.quickadd.duration(bad))
+        }
+    }
+    let exprs: [str; 3] = ["2*(3+4)^2/sqrt(2)", "15% of 80", "-2^-3^2"]
+    for e in exprs {
+        for _ in 0..100 { let _ = smooth.calc.eval(damage(e, mut d)) }
+    }
+    let codes: [str; 3] = ["Your code is 482 913", "Kod: 4829-13, ważny 5 minut", "G-482913 is your verification code"]
+    for c in codes {
+        for _ in 0..100 { let _ = smooth.codes.find(damage(c, mut d)) }
+    }
+    let names: [str; 3] = ["yt lo fi", "github.com/x?a=b", "wiki Łódź"]
+    for n in names {
+        for _ in 0..100 {
+            let bad = damage(n, mut d)
+            let _ = (smooth.search.score(bad.clone(), "Visual Studio Code"), smooth.search.score("code", bad.clone()), smooth.search.shortcut(bad.clone()), smooth.search.as_url(bad.clone()), smooth.search.encode(bad))
+        }
+    }
+    // Config: damaged files must still parse into a valid configuration.
+    let cfg = smooth.config.Config.default().to_toml()
+    for _ in 0..200 {
+        let c = smooth.config.Config.parse(damage(cfg, mut d))
+        assert c.bar.order.contains(.Apps) && c.look.tint >= 0.3 && c.look.tint <= 0.95
+    }
+}
+
+test "garbage text fields" (seed: u64) {
+    let d = Dice { s: 0x9E3779B97F4A7C15 ^ seed }
+    let t = smooth.edit.TextBox.new("zażółć 😀 gęślą\u{301} jaźń")
+    let moves: [smooth.edit.Move; 6] = [.Left, .Right, .WordLeft, .WordRight, .Start, .End]
+    let inserts: [str; 5] = ["a", "", "😀\u{301}", "x y\nz", "ż"]
+    for _ in 0..2000 {
+        let m = moves[d.roll(6)]
+        match d.roll(6) {
+            0 => t.insert(inserts[d.roll(5)])
+            1 => t.delete(m)
+            2 => t.place(d.roll(60), d.roll(2) == 0)
+            3 => t.select_all()
+            _ => t.go(m, d.roll(2) == 0),
+        }
+        let (a, b) = t.selection()
+        assert a <= b && b <= t.len()
+        let _ = (t.selected(), t.before(b))
+    }
+}

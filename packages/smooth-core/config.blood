@@ -1,0 +1,716 @@
+/// Settings. One TOML file; anything missing or wrong falls back to its default.
+/// Port of `crates/core/src/config.rs`.
+namespace smooth.config
+
+@derive(Copy, std.Eq)
+pub enum Edge { Bottom, Top }
+@derive(Copy, std.Eq)
+pub enum Hide { Never, Covered, Always }
+@derive(Copy, std.Eq)
+pub enum Number { Fullest, Session, Week }
+@derive(Copy, std.Eq)
+pub enum Count { Left, Used }
+@derive(Copy, std.Eq)
+pub enum Detail { Rings, Numbers, Names }
+@derive(Copy, std.Eq)
+pub enum Agents { Off, Needed, All }
+@derive(Copy, std.Eq)
+pub enum Seat { Bar, Panel, Hidden }
+@derive(Copy, std.Eq)
+pub enum Glass { Live, Wallpaper, Solid }
+@derive(Copy, std.Eq)
+pub enum Theme { Dark, Light, Auto }
+@derive(Copy, std.Eq)
+pub enum MotionStyle { Springy, Calm }
+@derive(Copy, std.Eq)
+pub enum MotionSpeed { Normal, Relaxed, Snappy }
+@derive(Copy, std.Eq)
+pub enum Clock { Auto, H24, H12 }
+@derive(Copy, std.Eq)
+pub enum Units { Celsius, Fahrenheit }
+@derive(Copy, std.Eq)
+pub enum Lang { Auto, En, Pl }
+@derive(Copy, std.Eq)
+pub enum Size { Normal, Small, Large, Larger }
+@derive(Copy, std.Eq)
+pub enum Engine { Google, DuckDuckGo, Bing, Brave }
+@derive(Copy, std.Eq)
+pub enum Island { Status, Pill, Apps, Memory, Cpu, Disk, Network, Ai, Github, ScreenTime, Wallpaper }
+
+pub const ISLANDS: [Island; 11] = [.Status, .Pill, .Apps, .Memory, .Cpu, .Disk, .Network, .Ai, .Github, .ScreenTime, .Wallpaper]
+
+pub fn Size.factor(s: Size) -> f64 {
+    match s {
+        .Small => 0.88,
+        .Normal => 1.0,
+        .Large => 1.14,
+        .Larger => 1.3,
+    }
+}
+
+pub fn Engine.url(e: Engine, q: str) -> str {
+    let base = match e {
+        .Google => "https://www.google.com/search?q=",
+        .DuckDuckGo => "https://duckduckgo.com/?q=",
+        .Bing => "https://www.bing.com/search?q=",
+        .Brave => "https://search.brave.com/search?q=",
+    }
+    let out = base.clone()
+    out.push(smooth.search.encode(q))
+    out
+}
+
+pub fn Engine.name(e: Engine) -> str {
+    match e {
+        .Google => "Google",
+        .DuckDuckGo => "DuckDuckGo",
+        .Bing => "Bing",
+        .Brave => "Brave",
+    }
+}
+
+pub fn Island.fixed(i: Island) -> bool {
+    match i { .Pill => true, .Apps => true, .Status => true, _ => false }
+}
+
+pub fn island_key(i: Island) -> str {
+    match i {
+        .Status => "status", .Pill => "pill", .Apps => "apps", .Memory => "memory", .Cpu => "cpu", .Disk => "disk",
+        .Network => "network", .Ai => "ai", .Github => "github", .ScreenTime => "screen-time", .Wallpaper => "wallpaper",
+    }
+}
+
+pub fn island_of(s: str) -> Option<Island> {
+    if s == "status" { .Some(.Status) }
+    else if s == "pill" { .Some(.Pill) }
+    else if s == "apps" { .Some(.Apps) }
+    else if s == "memory" { .Some(.Memory) }
+    else if s == "cpu" { .Some(.Cpu) }
+    else if s == "disk" { .Some(.Disk) }
+    else if s == "network" { .Some(.Network) }
+    else if s == "ai" { .Some(.Ai) }
+    else if s == "github" { .Some(.Github) }
+    else if s == "screen-time" { .Some(.ScreenTime) }
+    else if s == "wallpaper" { .Some(.Wallpaper) }
+    else { .None }
+}
+
+pub fn edge_of(s: str) -> Option<Edge> { if s == "bottom" { .Some(.Bottom) } else if s == "top" { .Some(.Top) } else { .None } }
+pub fn edge_str(e: Edge) -> str { match e { .Bottom => "bottom", .Top => "top" } }
+pub fn hide_of(s: str) -> Option<Hide> { if s == "never" { .Some(.Never) } else if s == "covered" { .Some(.Covered) } else if s == "always" { .Some(.Always) } else { .None } }
+pub fn hide_str(e: Hide) -> str { match e { .Never => "never", .Covered => "covered", .Always => "always" } }
+pub fn number_of(s: str) -> Option<Number> { if s == "fullest" { .Some(.Fullest) } else if s == "session" { .Some(.Session) } else if s == "week" { .Some(.Week) } else { .None } }
+pub fn number_str(e: Number) -> str { match e { .Fullest => "fullest", .Session => "session", .Week => "week" } }
+pub fn count_of(s: str) -> Option<Count> { if s == "left" { .Some(.Left) } else if s == "used" { .Some(.Used) } else { .None } }
+pub fn count_str(e: Count) -> str { match e { .Left => "left", .Used => "used" } }
+pub fn detail_of(s: str) -> Option<Detail> { if s == "rings" { .Some(.Rings) } else if s == "numbers" { .Some(.Numbers) } else if s == "names" { .Some(.Names) } else { .None } }
+pub fn detail_str(e: Detail) -> str { match e { .Rings => "rings", .Numbers => "numbers", .Names => "names" } }
+pub fn agents_of(s: str) -> Option<Agents> { if s == "off" { .Some(.Off) } else if s == "needed" { .Some(.Needed) } else if s == "all" { .Some(.All) } else { .None } }
+pub fn agents_str(e: Agents) -> str { match e { .Off => "off", .Needed => "needed", .All => "all" } }
+pub fn seat_of(s: str) -> Option<Seat> { if s == "bar" { .Some(.Bar) } else if s == "panel" { .Some(.Panel) } else if s == "hidden" { .Some(.Hidden) } else { .None } }
+pub fn seat_str(e: Seat) -> str { match e { .Bar => "bar", .Panel => "panel", .Hidden => "hidden" } }
+pub fn glass_of(s: str) -> Option<Glass> { if s == "live" { .Some(.Live) } else if s == "wallpaper" { .Some(.Wallpaper) } else if s == "solid" { .Some(.Solid) } else { .None } }
+pub fn glass_str(e: Glass) -> str { match e { .Live => "live", .Wallpaper => "wallpaper", .Solid => "solid" } }
+pub fn theme_of(s: str) -> Option<Theme> { if s == "dark" { .Some(.Dark) } else if s == "light" { .Some(.Light) } else if s == "auto" { .Some(.Auto) } else { .None } }
+pub fn theme_str(e: Theme) -> str { match e { .Dark => "dark", .Light => "light", .Auto => "auto" } }
+pub fn mstyle_of(s: str) -> Option<MotionStyle> { if s == "springy" { .Some(.Springy) } else if s == "calm" { .Some(.Calm) } else { .None } }
+pub fn mstyle_str(e: MotionStyle) -> str { match e { .Springy => "springy", .Calm => "calm" } }
+pub fn mspeed_of(s: str) -> Option<MotionSpeed> { if s == "normal" { .Some(.Normal) } else if s == "relaxed" { .Some(.Relaxed) } else if s == "snappy" { .Some(.Snappy) } else { .None } }
+pub fn mspeed_str(e: MotionSpeed) -> str { match e { .Normal => "normal", .Relaxed => "relaxed", .Snappy => "snappy" } }
+pub fn clock_of(s: str) -> Option<Clock> { if s == "auto" { .Some(.Auto) } else if s == "h24" { .Some(.H24) } else if s == "h12" { .Some(.H12) } else { .None } }
+pub fn clock_str(e: Clock) -> str { match e { .Auto => "auto", .H24 => "h24", .H12 => "h12" } }
+pub fn units_of(s: str) -> Option<Units> { if s == "celsius" { .Some(.Celsius) } else if s == "fahrenheit" { .Some(.Fahrenheit) } else { .None } }
+pub fn units_str(e: Units) -> str { match e { .Celsius => "celsius", .Fahrenheit => "fahrenheit" } }
+pub fn lang_of(s: str) -> Option<Lang> { if s == "auto" { .Some(.Auto) } else if s == "en" { .Some(.En) } else if s == "pl" { .Some(.Pl) } else { .None } }
+pub fn lang_str(e: Lang) -> str { match e { .Auto => "auto", .En => "en", .Pl => "pl" } }
+pub fn size_of(s: str) -> Option<Size> { if s == "normal" { .Some(.Normal) } else if s == "small" { .Some(.Small) } else if s == "large" { .Some(.Large) } else if s == "larger" { .Some(.Larger) } else { .None } }
+pub fn size_str(e: Size) -> str { match e { .Normal => "normal", .Small => "small", .Large => "large", .Larger => "larger" } }
+pub fn engine_of(s: str) -> Option<Engine> { if s == "google" { .Some(.Google) } else if s == "duck-duck-go" { .Some(.DuckDuckGo) } else if s == "bing" { .Some(.Bing) } else if s == "brave" { .Some(.Brave) } else { .None } }
+pub fn engine_str(e: Engine) -> str { match e { .Google => "google", .DuckDuckGo => "duck-duck-go", .Bing => "bing", .Brave => "brave" } }
+
+pub struct General {
+    pub language: Lang,
+    pub name: str,
+    pub size: Size,
+    pub replace_taskbar: bool,
+    pub win_key: bool,
+    pub alt_tab: bool,
+    pub media_keys: bool,
+    pub clips_key: bool,
+    pub clock: Clock,
+    pub week_starts_monday: bool,
+    pub welcomed: bool,
+    pub updates: bool,
+}
+
+pub struct Look {
+    pub theme: Theme,
+    pub glass: Glass,
+    pub tint: f64,
+    pub accent: str,
+    pub font: str,
+    pub style: MotionStyle,
+    pub speed: MotionSpeed,
+    pub marquee: bool,
+    pub album_colour: bool,
+}
+
+pub struct Bar {
+    pub edge: Edge,
+    pub order: Vec<Island>,
+    pub all_screens: bool,
+    pub hide: Hide,
+    pub reserve_space: bool,
+    pub magnify: bool,
+    pub labels: bool,
+    pub pins: Option<Vec<str>>,
+    pub hidden_apps: Vec<str>,
+    pub icons: Map<str, str>,
+    pub start_pins: Option<Vec<str>>,
+}
+
+pub struct Home {
+    pub media: bool,
+    pub timer: bool,
+    pub stash: bool,
+    pub todo: bool,
+    pub notifications: bool,
+    pub calendar: bool,
+    pub focus_minutes: i64,
+}
+
+pub struct Town {
+    pub name: str,
+    pub r#region: str,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+pub struct WeatherCfg {
+    pub town: Option<Town>,
+    pub units: Units,
+}
+
+pub struct SearchCfg {
+    pub engine: Engine,
+    pub files: bool,
+    pub recent: bool,
+    pub all_apps: bool,
+}
+
+pub struct Alerts {
+    pub do_not_disturb: bool,
+    pub in_pill: bool,
+    pub codes: bool,
+    pub seconds: i64,
+    pub agents: Agents,
+    pub shots: bool,
+    pub muted: Vec<str>,
+}
+
+pub struct Games {
+    pub step_aside: bool,
+    pub exes: Vec<str>,
+}
+
+pub struct Feeds {
+    pub github: str,
+    pub calendars: Vec<str>,
+    pub clipboard: bool,
+}
+
+pub struct Ai {
+    pub t3: bool,
+    pub codex: bool,
+    pub sources: Vec<str>,
+    pub number: Number,
+    pub count: Count,
+    pub detail: Detail,
+    pub warn: bool,
+    pub accounts: Map<str, str>,
+}
+
+pub struct Config {
+    pub general: General,
+    pub look: Look,
+    pub bar: Bar,
+    pub home: Home,
+    pub weather: WeatherCfg,
+    pub search: SearchCfg,
+    pub alerts: Alerts,
+    pub games: Games,
+    pub feeds: Feeds,
+    pub ai: Ai,
+}
+
+pub fn General.default() -> General {
+    General {
+        language: .Auto, name: "", size: .Normal, replace_taskbar: true, win_key: true, alt_tab: true, media_keys: true,
+        clips_key: true, clock: .Auto, week_starts_monday: true, welcomed: false, updates: true,
+    }
+}
+
+pub fn Look.default() -> Look {
+    Look { theme: .Auto, glass: .Live, tint: 0.62, accent: "", font: "", style: .Springy, speed: .Normal, marquee: true, album_colour: true }
+}
+
+pub fn Bar.default() -> Bar {
+    let order: Vec<Island> = Vec.new()
+    order.push(.Disk)
+    order.push(.Memory)
+    order.push(.Cpu)
+    order.push(.Status)
+    order.push(.Pill)
+    order.push(.Apps)
+    order.push(.Ai)
+    Bar {
+        edge: .Bottom, order, all_screens: true, hide: .Never, reserve_space: true, magnify: true, labels: true,
+        pins: .None, hidden_apps: Vec.new(), icons: Map.new(), start_pins: .None,
+    }
+}
+
+pub fn Home.default() -> Home {
+    Home { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+}
+
+pub fn WeatherCfg.default() -> WeatherCfg {
+    WeatherCfg { town: .None, units: .Celsius }
+}
+
+pub fn SearchCfg.default() -> SearchCfg {
+    SearchCfg { engine: .Google, files: true, recent: true, all_apps: true }
+}
+
+pub fn Alerts.default() -> Alerts {
+    Alerts { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: .Off, shots: true, muted: Vec.new() }
+}
+
+pub fn Games.default() -> Games {
+    Games { step_aside: true, exes: Vec.new() }
+}
+
+pub fn Feeds.default() -> Feeds {
+    Feeds { github: "", calendars: Vec.new(), clipboard: true }
+}
+
+pub fn Ai.default() -> Ai {
+    Ai { t3: true, codex: true, sources: Vec.new(), number: .Fullest, count: .Left, detail: .Rings, warn: true, accounts: Map.new() }
+}
+
+/// What to show for a limit of which this share, 0–1, is used.
+pub fn Ai.shown(a: Ai, used: f64) -> f64 {
+    match a.count {
+        .Left => 1.0 - used,
+        .Used => used,
+    }
+}
+
+pub fn Config.default() -> Config {
+    Config {
+        general: General.default(), look: Look.default(), bar: Bar.default(), home: Home.default(), weather: WeatherCfg.default(),
+        search: SearchCfg.default(), alerts: Alerts.default(), games: Games.default(), feeds: Feeds.default(), ai: Ai.default(),
+    }
+}
+
+fn section(root: toml.Value, name: str) -> Option<toml.Value> {
+    if root.get(name) is .Some(v) {
+        match v {
+            .Table { .. } => .Some(v),
+            _ => .None,
+        }
+    } else {
+        .None
+    }
+}
+
+fn str_list(v: toml.Value, key: str) -> Option<Vec<str>> {
+    let arr = v.get_array(key)?
+    let out: Vec<str> = Vec.new()
+    for item in arr {
+        match item {
+            .Str { v: s } => out.push(s.clone()),
+            _ => return .None,
+        }
+    }
+    .Some(out)
+}
+
+fn parse_general(t: toml.Value, mut g: General) {
+    if t.get_str("language") is .Some(s) { if lang_of(s) is .Some(x) { g.language = x } }
+    if t.get_str("name") is .Some(s) { g.name = s.clone() }
+    if t.get_str("size") is .Some(s) { if size_of(s) is .Some(x) { g.size = x } }
+    if t.get_bool("replace-taskbar") is .Some(b) { g.replace_taskbar = b }
+    if t.get_bool("win-key") is .Some(b) { g.win_key = b }
+    if t.get_bool("alt-tab") is .Some(b) { g.alt_tab = b }
+    if t.get_bool("media-keys") is .Some(b) { g.media_keys = b }
+    if t.get_bool("clips-key") is .Some(b) { g.clips_key = b }
+    if t.get_str("clock") is .Some(s) { if clock_of(s) is .Some(x) { g.clock = x } }
+    if t.get_bool("week-starts-monday") is .Some(b) { g.week_starts_monday = b }
+    if t.get_bool("welcomed") is .Some(b) { g.welcomed = b }
+    if t.get_bool("updates") is .Some(b) { g.updates = b }
+}
+
+fn parse_look(t: toml.Value, mut l: Look) {
+    if t.get_str("theme") is .Some(s) { if theme_of(s) is .Some(x) { l.theme = x } }
+    if t.get_str("glass") is .Some(s) { if glass_of(s) is .Some(x) { l.glass = x } }
+    if t.get_float("tint") is .Some(x) { l.tint = x }
+    if t.get_int("tint") is .Some(x) { l.tint = x.to_f64() }
+    if t.get_str("accent") is .Some(s) { l.accent = s.clone() }
+    if t.get_str("font") is .Some(s) { l.font = s.clone() }
+    if t.get_str("style") is .Some(s) { if mstyle_of(s) is .Some(x) { l.style = x } }
+    if t.get_str("speed") is .Some(s) { if mspeed_of(s) is .Some(x) { l.speed = x } }
+    if t.get_bool("marquee") is .Some(b) { l.marquee = b }
+    if t.get_bool("album-colour") is .Some(b) { l.album_colour = b }
+}
+
+fn str_list_toml(v: toml.Value) -> Option<Vec<str>> {
+    match v {
+        .Array { items } => {
+            let out: Vec<str> = Vec.new()
+            for item in items {
+                match item {
+                    .Str { v: s } => out.push(s.clone()),
+                    _ => return .None,
+                }
+            }
+            .Some(out)
+        }
+        _ => .None,
+    }
+}
+
+fn str_map(v: toml.Value) -> Option<Map<str, str>> {
+    match v {
+        .Table { entries } => {
+            let m: Map<str, str> = Map.new()
+            for e in entries {
+                match e.value {
+                    .Str { v: s } => m.insert(e.key.clone(), s.clone()),
+                    _ => return .None,
+                }
+            }
+            .Some(m)
+        }
+        _ => .None,
+    }
+}
+
+fn parse_bar(t: toml.Value, mut b: Bar) {
+    if t.get_str("edge") is .Some(s) { if edge_of(s) is .Some(x) { b.edge = x } }
+    if str_list(t, "order") is .Some(items) {
+        let parsed: Vec<Island> = Vec.new()
+        let ok = items.len() > 0
+        for s in items {
+            if island_of(s) is .Some(i) { parsed.push(i) } else { ok = false }
+        }
+        if ok { b.order = parsed }
+    }
+    if t.get_bool("all-screens") is .Some(x) { b.all_screens = x }
+    if t.get_str("hide") is .Some(s) { if hide_of(s) is .Some(x) { b.hide = x } }
+    if t.get_bool("reserve-space") is .Some(x) { b.reserve_space = x }
+    if t.get_bool("magnify") is .Some(x) { b.magnify = x }
+    if t.get_bool("labels") is .Some(x) { b.labels = x }
+    if t.get("pins") is .Some(v) {
+        if str_list_toml(v) is .Some(items) { b.pins = .Some(items) }
+    }
+    if str_list(t, "hidden-apps") is .Some(items) { b.hidden_apps = items }
+    if t.get("icons") is .Some(v) {
+        if str_map(v) is .Some(m) { b.icons = m }
+    }
+    if t.get("start-pins") is .Some(v) {
+        if str_list_toml(v) is .Some(items) { b.start_pins = .Some(items) }
+    }
+}
+
+fn parse_home(t: toml.Value, mut h: Home) {
+    if t.get_bool("media") is .Some(x) { h.media = x }
+    if t.get_bool("timer") is .Some(x) { h.timer = x }
+    if t.get_bool("stash") is .Some(x) { h.stash = x }
+    if t.get_bool("todo") is .Some(x) { h.todo = x }
+    if t.get_bool("notifications") is .Some(x) { h.notifications = x }
+    if t.get_bool("calendar") is .Some(x) { h.calendar = x }
+    if t.get_int("focus-minutes") is .Some(x) { h.focus_minutes = x }
+}
+
+fn parse_town(v: toml.Value) -> Option<Town> {
+    let name = v.get_str("name")?
+    let reg = v.get_str("region") ?? ""
+    let lat = v.get_float("lat") ?? 0.0
+    let lon = v.get_float("lon") ?? 0.0
+    .Some(Town { name: name.clone(), r#region: reg.clone(), lat, lon })
+}
+
+fn parse_weather(t: toml.Value, mut w: WeatherCfg) {
+    if t.get("town") is .Some(v) {
+        if parse_town(v) is .Some(town) { w.town = .Some(town) }
+    }
+    if t.get_str("units") is .Some(s) { if units_of(s) is .Some(x) { w.units = x } }
+}
+
+fn parse_search(t: toml.Value, mut sc: SearchCfg) {
+    if t.get_str("engine") is .Some(s) { if engine_of(s) is .Some(x) { sc.engine = x } }
+    if t.get_bool("files") is .Some(x) { sc.files = x }
+    if t.get_bool("recent") is .Some(x) { sc.recent = x }
+    if t.get_bool("all-apps") is .Some(x) { sc.all_apps = x }
+}
+
+fn parse_alerts(t: toml.Value, mut a: Alerts) {
+    if t.get_bool("do-not-disturb") is .Some(x) { a.do_not_disturb = x }
+    if t.get_bool("in-pill") is .Some(x) { a.in_pill = x }
+    if t.get_bool("codes") is .Some(x) { a.codes = x }
+    if t.get_int("seconds") is .Some(x) { a.seconds = x }
+    if t.get_str("agents") is .Some(s) { if agents_of(s) is .Some(x) { a.agents = x } }
+    if t.get_bool("shots") is .Some(x) { a.shots = x }
+    if str_list(t, "muted") is .Some(x) { a.muted = x }
+}
+
+fn parse_games(t: toml.Value, mut g: Games) {
+    if t.get_bool("step-aside") is .Some(x) { g.step_aside = x }
+    if str_list(t, "exes") is .Some(x) { g.exes = x }
+}
+
+fn parse_feeds(t: toml.Value, mut f: Feeds) {
+    if t.get_str("github") is .Some(x) { f.github = x.clone() }
+    if str_list(t, "calendars") is .Some(x) { f.calendars = x }
+    if t.get_bool("clipboard") is .Some(x) { f.clipboard = x }
+}
+
+fn parse_ai(t: toml.Value, mut a: Ai) {
+    if t.get_bool("t3") is .Some(x) { a.t3 = x }
+    if t.get_bool("codex") is .Some(x) { a.codex = x }
+    if str_list(t, "sources") is .Some(x) { a.sources = x }
+    if t.get_str("number") is .Some(s) { if number_of(s) is .Some(x) { a.number = x } }
+    if t.get_str("count") is .Some(s) { if count_of(s) is .Some(x) { a.count = x } }
+    if t.get_str("detail") is .Some(s) { if detail_of(s) is .Some(x) { a.detail = x } }
+    if t.get_bool("warn") is .Some(x) { a.warn = x }
+    if t.get("accounts") is .Some(v) {
+        if str_map(v) is .Some(m) {
+            for k in m.keys_view() {
+                if m.get_view(k) is .Some(v) {
+                    let vs = v.to_owned()
+                    if seat_of(vs.clone()) is .Some(_) { a.accounts.insert(k.clone(), vs) }
+                }
+            }
+        }
+    }
+}
+
+/// One bad value must not throw away the whole file, so each section is read on its own.
+pub fn Config.parse(text: str) -> Config {
+    let root = toml.parse(text) catch { _ => return Config.default() }
+    let c = Config.default()
+    if section(root, "general") is .Some(t) { parse_general(t, mut c.general) }
+    if section(root, "look") is .Some(t) { parse_look(t, mut c.look) }
+    if section(root, "bar") is .Some(t) { parse_bar(t, mut c.bar) }
+    if section(root, "home") is .Some(t) { parse_home(t, mut c.home) }
+    if section(root, "weather") is .Some(t) { parse_weather(t, mut c.weather) }
+    if section(root, "search") is .Some(t) { parse_search(t, mut c.search) }
+    if section(root, "alerts") is .Some(t) { parse_alerts(t, mut c.alerts) }
+    if section(root, "games") is .Some(t) { parse_games(t, mut c.games) }
+    if section(root, "feeds") is .Some(t) { parse_feeds(t, mut c.feeds) }
+    if section(root, "ai") is .Some(t) { parse_ai(t, mut c.ai) }
+    c.repair()
+    c
+}
+
+pub fn Config.repair(mut c: Config) {
+    let seen: Vec<Island> = Vec.new()
+    let kept: Vec<Island> = Vec.new()
+    for i in c.bar.order {
+        if !seen.contains(i) {
+            seen.push(i)
+            kept.push(i)
+        }
+    }
+    c.bar.order = kept
+    if !c.bar.order.contains(.Pill) {
+        let at = std.num.min(c.bar.order.len() / 2, c.bar.order.len())
+        try { c.bar.order.insert(at, .Pill)? } catch { _ => () }
+    }
+    if !c.bar.order.contains(.Status) {
+        try { c.bar.order.insert(0, .Status)? } catch { _ => () }
+    }
+    if !c.bar.order.contains(.Apps) {
+        c.bar.order.push(.Apps)
+    }
+    if std.f64.is_finite(c.look.tint) {
+        c.look.tint = std.f64.clamp(c.look.tint, 0.3, 0.95)
+    } else {
+        c.look.tint = 0.62
+    }
+    if !c.look.accent.is_empty() && shapes.color.Color.parse(c.look.accent.clone()).is_none() {
+        c.look.accent = ""
+    }
+    c.alerts.seconds = std.num.clamp(c.alerts.seconds, 2, 60)
+    c.home.focus_minutes = std.num.clamp(c.home.focus_minutes, 1, 240)
+}
+
+// ---- serialization ----
+
+fn tstr(s: str) -> str {
+    let out = "\""
+    for c in s.chars() {
+        if c == 34 { out.push("\\\"") }
+        else if c == 92 { out.push("\\\\") }
+        else if c == 10 { out.push("\\n") }
+        else if c == 9 { out.push("\\t") }
+        else { out.push_scalar(c) }
+    }
+    out.push("\"")
+    out
+}
+
+fn arr(items: Vec<str>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(", ") }
+        out.push(tstr(items[i]))
+    }
+    out.push("]")
+    out
+}
+
+fn entries_line(section: str, key: str, value: str, mut out: str) {
+    out.push(key)
+    out.push(" = ")
+    out.push(value)
+    out.push("\n")
+    let _ = section
+}
+
+fn bool_str(b: bool) -> str { if b { "true" } else { "false" } }
+
+fn isl_list(items: Vec<Island>) -> str {
+    let out = "["
+    for i in 0..items.len() {
+        if i > 0 { out.push(", ") }
+        out.push(tstr(island_key(items[i])))
+    }
+    out.push("]")
+    out
+}
+
+fn map_inline(m: Map<str, str>) -> str {
+    let out = "{"
+    let first = true
+    m.for_each { k, v =>
+        if !first { out.push(", ") }
+        first = false
+        out.push(tstr(k))
+        out.push(" = ")
+        out.push(tstr(v))
+    }
+    out.push("}")
+    out
+}
+
+pub fn Config.to_toml(c: Config) -> str {
+    let out = ""
+    out.push("[general]\n")
+    entries_line("general", "language", tstr(lang_str(c.general.language)), mut out)
+    entries_line("general", "name", tstr(c.general.name), mut out)
+    entries_line("general", "size", tstr(size_str(c.general.size)), mut out)
+    entries_line("general", "replace-taskbar", bool_str(c.general.replace_taskbar), mut out)
+    entries_line("general", "win-key", bool_str(c.general.win_key), mut out)
+    entries_line("general", "alt-tab", bool_str(c.general.alt_tab), mut out)
+    entries_line("general", "media-keys", bool_str(c.general.media_keys), mut out)
+    entries_line("general", "clips-key", bool_str(c.general.clips_key), mut out)
+    entries_line("general", "clock", tstr(clock_str(c.general.clock)), mut out)
+    entries_line("general", "week-starts-monday", bool_str(c.general.week_starts_monday), mut out)
+    entries_line("general", "welcomed", bool_str(c.general.welcomed), mut out)
+    entries_line("general", "updates", bool_str(c.general.updates), mut out)
+    out.push("\n[look]\n")
+    entries_line("look", "theme", tstr(theme_str(c.look.theme)), mut out)
+    entries_line("look", "glass", tstr(glass_str(c.look.glass)), mut out)
+    entries_line("look", "tint", smooth.calc.show(c.look.tint), mut out)
+    entries_line("look", "accent", tstr(c.look.accent), mut out)
+    entries_line("look", "font", tstr(c.look.font), mut out)
+    entries_line("look", "style", tstr(mstyle_str(c.look.style)), mut out)
+    entries_line("look", "speed", tstr(mspeed_str(c.look.speed)), mut out)
+    entries_line("look", "marquee", bool_str(c.look.marquee), mut out)
+    entries_line("look", "album-colour", bool_str(c.look.album_colour), mut out)
+    out.push("\n[bar]\n")
+    entries_line("bar", "edge", tstr(edge_str(c.bar.edge)), mut out)
+    entries_line("bar", "order", isl_list(c.bar.order), mut out)
+    entries_line("bar", "all-screens", bool_str(c.bar.all_screens), mut out)
+    entries_line("bar", "hide", tstr(hide_str(c.bar.hide)), mut out)
+    entries_line("bar", "reserve-space", bool_str(c.bar.reserve_space), mut out)
+    entries_line("bar", "magnify", bool_str(c.bar.magnify), mut out)
+    entries_line("bar", "labels", bool_str(c.bar.labels), mut out)
+    if c.bar.pins is .Some(p) { entries_line("bar", "pins", arr(p.clone()), mut out) }
+    entries_line("bar", "hidden-apps", arr(c.bar.hidden_apps), mut out)
+    if c.bar.icons.len() > 0 { entries_line("bar", "icons", map_inline(c.bar.icons), mut out) }
+    if c.bar.start_pins is .Some(p) { entries_line("bar", "start-pins", arr(p.clone()), mut out) }
+    out.push("\n[home]\n")
+    entries_line("home", "media", bool_str(c.home.media), mut out)
+    entries_line("home", "timer", bool_str(c.home.timer), mut out)
+    entries_line("home", "stash", bool_str(c.home.stash), mut out)
+    entries_line("home", "todo", bool_str(c.home.todo), mut out)
+    entries_line("home", "notifications", bool_str(c.home.notifications), mut out)
+    entries_line("home", "calendar", bool_str(c.home.calendar), mut out)
+    entries_line("home", "focus-minutes", smooth.calc.show_i64(c.home.focus_minutes), mut out)
+    out.push("\n[weather]\n")
+    if c.weather.town is .Some(t) {
+        let town = "{ name = "
+        town.push(tstr(t.name.clone()))
+        town.push(", region = ")
+        town.push(tstr(t.r#region.clone()))
+        town.push(", lat = ")
+        town.push(smooth.calc.show(t.lat))
+        town.push(", lon = ")
+        town.push(smooth.calc.show(t.lon))
+        town.push(" }")
+        entries_line("weather", "town", town, mut out)
+    }
+    entries_line("weather", "units", tstr(units_str(c.weather.units)), mut out)
+    out.push("\n[search]\n")
+    entries_line("search", "engine", tstr(engine_str(c.search.engine)), mut out)
+    entries_line("search", "files", bool_str(c.search.files), mut out)
+    entries_line("search", "recent", bool_str(c.search.recent), mut out)
+    entries_line("search", "all-apps", bool_str(c.search.all_apps), mut out)
+    out.push("\n[alerts]\n")
+    entries_line("alerts", "do-not-disturb", bool_str(c.alerts.do_not_disturb), mut out)
+    entries_line("alerts", "in-pill", bool_str(c.alerts.in_pill), mut out)
+    entries_line("alerts", "codes", bool_str(c.alerts.codes), mut out)
+    entries_line("alerts", "seconds", smooth.calc.show_i64(c.alerts.seconds), mut out)
+    entries_line("alerts", "agents", tstr(agents_str(c.alerts.agents)), mut out)
+    entries_line("alerts", "shots", bool_str(c.alerts.shots), mut out)
+    entries_line("alerts", "muted", arr(c.alerts.muted), mut out)
+    out.push("\n[games]\n")
+    entries_line("games", "step-aside", bool_str(c.games.step_aside), mut out)
+    entries_line("games", "exes", arr(c.games.exes), mut out)
+    out.push("\n[feeds]\n")
+    entries_line("feeds", "github", tstr(c.feeds.github), mut out)
+    entries_line("feeds", "calendars", arr(c.feeds.calendars), mut out)
+    entries_line("feeds", "clipboard", bool_str(c.feeds.clipboard), mut out)
+    out.push("\n[ai]\n")
+    entries_line("ai", "t3", bool_str(c.ai.t3), mut out)
+    entries_line("ai", "codex", bool_str(c.ai.codex), mut out)
+    entries_line("ai", "sources", arr(c.ai.sources), mut out)
+    entries_line("ai", "number", tstr(number_str(c.ai.number)), mut out)
+    entries_line("ai", "count", tstr(count_str(c.ai.count)), mut out)
+    entries_line("ai", "detail", tstr(detail_str(c.ai.detail)), mut out)
+    entries_line("ai", "warn", bool_str(c.ai.warn), mut out)
+    if c.ai.accounts.len() > 0 { entries_line("ai", "accounts", map_inline(c.ai.accounts), mut out) }
+    out
+}
+
+pub fn Config.load(path: str) -> Config needs { std.sys.Fs } {
+    let .Some(t) = smooth.store.read(path) else { return Config.default() }
+    let ok = try { toml.parse(t.clone())?; true } catch { _ => false }
+    if !ok {
+        // A slip made by hand would otherwise be lost for good with the next change.
+        let _ = std.sys.Fs.copy_file(path, broken_path(path)) catch { _ => 0 }
+    }
+    Config.parse(t)
+}
+
+pub fn broken_path(path: str) -> str {
+    let out = path.clone()
+    out.push(".broken.toml")
+    out
+}
+
+pub fn Config.save(c: Config, path: str) -> bool needs { std.sys.Fs } {
+    smooth.store.write_atomic(path, c.to_toml())
+}

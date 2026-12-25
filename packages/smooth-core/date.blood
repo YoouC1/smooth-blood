@@ -1,0 +1,217 @@
+/// Civil dates. Times are "local seconds": seconds since 1970-01-01 on the user's own clock.
+/// Port of `crates/core/src/date.rs`.
+namespace smooth.date
+
+pub const DAY: i64 = 86400
+
+@derive(Copy, std.Eq, std.Json)
+pub struct Date {
+    pub y: i64,
+    pub m: i64,
+    pub d: i64,
+}
+
+pub fn Date.new(y: i64, m: i64, d: i64) -> Date {
+    Date { y, m, d }
+}
+
+/// Euclidean remainder, always in `0..rhs`.
+pub fn rem_euclid(a: i64, rhs: i64) -> i64 {
+    let r = a % rhs
+    if r < 0 { r + rhs } else { r }
+}
+
+pub fn div_euclid(a: i64, rhs: i64) -> i64 {
+    let q = a / rhs
+    if a % rhs < 0 { q - 1 } else { q }
+}
+
+pub fn Date.days(d: Date) -> i64 {
+    let y0 = d.y - (if d.m <= 2 { 1 } else { 0 })
+    let era = div_euclid(y0, 400)
+    let yoe = y0 - era * 400
+    let mp = rem_euclid(d.m + 9, 12)
+    let doy = (153 * mp + 2) / 5 + d.d - 1
+    era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+}
+
+pub fn Date.from_days(z_in: i64) -> Date {
+    let z = z_in + 719468
+    let era = div_euclid(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    Date { y: yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, d }
+}
+
+pub fn Date.add(d: Date, days: i64) -> Date {
+    Date.from_days(d.days() + days)
+}
+
+/// 0 = Monday ... 6 = Sunday.
+pub fn Date.weekday(d: Date) -> i64 {
+    rem_euclid(d.days() + 3, 7)
+}
+
+pub fn Date.month_len(d: Date) -> i64 {
+    if d.m == 2 {
+        let leap = (rem_euclid(d.y, 4) == 0 && rem_euclid(d.y, 100) != 0) || rem_euclid(d.y, 400) == 0
+        if leap { 29 } else { 28 }
+    } else if d.m == 4 || d.m == 6 || d.m == 9 || d.m == 11 {
+        30
+    } else {
+        31
+    }
+}
+
+pub fn Date.add_months(d: Date, n: i64) -> Date {
+    let t = d.y * 12 + d.m - 1 + n
+    let r = Date { y: div_euclid(t, 12), m: rem_euclid(t, 12) + 1, d: 1 }
+    r.d = std.num.min(d.d, r.month_len())
+    r
+}
+
+pub fn Date.week_start(d: Date, monday: bool) -> Date {
+    d.add(-(if monday { d.weekday() } else { rem_euclid(d.weekday() + 1, 7) }))
+}
+
+/// Local seconds for `minutes` after midnight on this date.
+pub fn Date.at(d: Date, minutes: i64) -> i64 {
+    d.days() * DAY + minutes * 60
+}
+
+pub fn Date.of(secs: i64) -> Date {
+    Date.from_days(div_euclid(secs, DAY))
+}
+
+pub fn pad2(v: i64) -> str {
+    let out = ""
+    if v < 10 { out.push("0") }
+    out.push(smooth.calc.show_i64(v))
+    out
+}
+
+pub fn Date.key(d: Date) -> str {
+    let out = ""
+    let y = smooth.calc.show_i64(d.y)
+    for _ in 0..(4 - y.len()) { out.push("0") }
+    out.push(y)
+    out.push("-")
+    out.push(pad2(d.m))
+    out.push("-")
+    out.push(pad2(d.d))
+    out
+}
+
+pub fn parse_i64_opt(s: str) -> Option<i64> {
+    try { .Some(std.num.parse_i64(s)?) } catch { _ => .None }
+}
+
+pub fn Date.parse(s: str) -> Option<Date> {
+    let parts = s.split("-")
+    if parts.len() < 3 { return .None }
+    let .Some(y) = parse_i64_opt(parts[0].trim()) else { return .None }
+    let .Some(m) = parse_i64_opt(parts[1].trim()) else { return .None }
+    let third = parts[2].trim()
+    if third.len() < 2 || !third.is_char_boundary(2) { return .None }
+    let .Some(dd) = parse_i64_opt(third[..2].clone()) else { return .None }
+    let d = Date { y, m, d: dd }
+    if m < 1 || m > 12 { return .None }
+    if dd < 1 || dd > d.month_len() { return .None }
+    .Some(d)
+}
+
+/// Minutes after midnight.
+pub fn minutes(secs: i64) -> i64 {
+    rem_euclid(secs, DAY) / 60
+}
+
+/// `2026-12-25 140322`, for the names of files.
+pub fn stamp(secs: i64) -> str {
+    let s = rem_euclid(secs, DAY)
+    let out = Date.of(secs).key()
+    out.push(" ")
+    out.push(pad2(s / 3600))
+    out.push(pad2(s / 60 % 60))
+    out.push(pad2(s % 60))
+    out
+}
+
+pub fn clock(minutes_in: i64, h24: bool) -> str {
+    let h = minutes_in / 60 % 24
+    let m = minutes_in % 60
+    let out = ""
+    if h24 {
+        out.push(smooth.calc.show_i64(h))
+        out.push(":")
+        out.push(pad2(m))
+    } else {
+        let h12 = if h % 12 == 0 { 12 } else { h % 12 }
+        out.push(smooth.calc.show_i64(h12))
+        out.push(":")
+        out.push(pad2(m))
+        out.push(" ")
+        out.push(if h < 12 { "AM" } else { "PM" })
+    }
+    out
+}
+
+/// `1:05`, `1:02:03`.
+pub fn countdown(secs: i64) -> str {
+    let s = std.num.max(secs, 0)
+    let out = ""
+    if s >= 3600 {
+        out.push(smooth.calc.show_i64(s / 3600))
+        out.push(":")
+        out.push(pad2(s / 60 % 60))
+        out.push(":")
+        out.push(pad2(s % 60))
+    } else {
+        out.push(smooth.calc.show_i64(s / 60))
+        out.push(":")
+        out.push(pad2(s % 60))
+    }
+    out
+}
+
+/// `4h 13m`, `8m`, `20s`.
+pub fn span(secs: i64) -> str {
+    if secs >= 1 && secs < 60 {
+        let out = smooth.calc.show_i64(secs)
+        out.push("s")
+        return out
+    }
+    let m = (std.num.max(secs, 0) + 30) / 60
+    let out = ""
+    if m >= 1440 {
+        out.push(smooth.calc.show_i64(m / 1440))
+        out.push("d ")
+        out.push(smooth.calc.show_i64(m / 60 % 24))
+        out.push("h")
+    } else if m >= 60 {
+        out.push(smooth.calc.show_i64(m / 60))
+        out.push("h ")
+        out.push(smooth.calc.show_i64(m % 60))
+        out.push("m")
+    } else {
+        out.push(smooth.calc.show_i64(m))
+        out.push("m")
+    }
+    out
+}
+
+/// The same without rounding, for what somebody has asked for: `1m 30s`.
+pub fn exact(secs: i64) -> str {
+    if secs >= 61 && secs < 3600 && secs % 60 != 0 {
+        let out = smooth.calc.show_i64(secs / 60)
+        out.push("m ")
+        out.push(smooth.calc.show_i64(secs % 60))
+        out.push("s")
+        out
+    } else {
+        span(secs)
+    }
+}

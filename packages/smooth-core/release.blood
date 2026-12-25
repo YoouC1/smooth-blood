@@ -1,0 +1,264 @@
+/// New versions: what GitHub says about the newest one, and what is remembered from one run to the next.
+/// Port of `crates/core/src/release.rs`.
+namespace smooth.release
+
+/// Where releases come from.
+pub const REPO: str = "fursonek/smooth"
+/// The file of a release that is the program.
+const FILE: str = "smooth.exe"
+/// Nothing this program has a reason to be bigger than.
+pub const LARGEST: u64 = 64 * 1024 * 1024
+
+@derive(Copy, std.Eq)
+pub struct Version {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+}
+
+pub fn Version.new(major: u32, minor: u32, patch: u32) -> Version {
+    Version { major, minor, patch }
+}
+
+pub fn Version.cmp(a: Version, b: Version) -> i64 {
+    if a.major != b.major { return if a.major < b.major { -1 } else { 1 } }
+    if a.minor != b.minor { return if a.minor < b.minor { -1 } else { 1 } }
+    if a.patch != b.patch { return if a.patch < b.patch { -1 } else { 1 } }
+    0
+}
+
+pub fn Version.lt(a: Version, b: Version) -> bool { a.cmp(b) < 0 }
+
+/// `0.2.0`, also with a `v` in front. A beta has more after that and is not for everybody, so it is none.
+pub fn Version.parse(s_in: str) -> Option<Version> {
+    let s = s_in.trim()
+    let t = if s.starts_with("v") { s[1..s.len()].clone() } else { s.clone() }
+    let parts = t.split(".")
+    if parts.len() != 3 { return .None }
+    let nums: [u32; 3] = [0, 0, 0]
+    for i in 0..3 {
+        let p = parts[i]
+        if p.len() == 0 { return .None }
+        for c in p.chars() { if c < 48 || c > 57 { return .None } }
+        let v = std.num.parse_u64(p.clone()) catch { _ => return .None }
+        if v > 4294967295 { return .None }
+        nums[i] = v.to_u32()
+    }
+    .Some(Version { major: nums[0], minor: nums[1], patch: nums[2] })
+}
+
+pub fn Version.to_str(v: Version) -> str {
+    let a = smooth.calc.show_u64(v.major.to_u64())
+    let b = smooth.calc.show_u64(v.minor.to_u64())
+    let c = smooth.calc.show_u64(v.patch.to_u64())
+    let out = a
+    out.push(".")
+    out.push(b)
+    out.push(".")
+    out.push(c)
+    out
+}
+
+/// The one that is running.
+pub const OWN_VERSION: Version = Version { major: 0, minor: 4, patch: 0 }
+
+pub enum Note {
+    Head { v: str },
+    Item { v: str },
+    Text { v: str },
+}
+
+pub struct Release {
+    pub version: Version,
+    pub notes: Vec<Note>,
+    /// Where the program can be fetched, and the same for somebody who has signed in.
+    pub url: str,
+    pub api: str,
+    pub size: u64,
+    /// SHA-256 in small hexadecimal letters.
+    pub sum: str,
+    pub page: str,
+}
+
+/// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
+pub fn read(json: str) -> Option<Release> {
+    let .Some(v) = smooth.jdom.parse(json) else { return .None }
+    if v.get("draft") is .Some(.Bool { v: true }) { return .None }
+    if v.get("prerelease") is .Some(.Bool { v: true }) { return .None }
+    let .Some(.Arr { items: assets }) = v.get("assets") else { return .None }
+    let file: Option<smooth.jdom.J> = .None
+    for a in assets {
+        if a.get("name") is .Some(x) {
+            if x.as_str() is .Some(nm) && nm == FILE { file = .Some(a.clone()); break }
+        }
+    }
+    let .Some(file) = file else { return .None }
+    let tag = field_text(v.clone(), "tag_name")
+    let .Some(version) = Version.parse(tag) else { return .None }
+    let digest = field_text(file.clone(), "digest").lower()
+    if !digest.starts_with("sha256:") { return .None }
+    let sum = digest[7..digest.len()].clone()
+    let size_opt: Option<u64> = match file.get("size") { .Some(s) => s.as_u64(), .None => Option.None }
+    let .Some(size) = size_opt else { return .None }
+    let url = field_text(file.clone(), "browser_download_url")
+    let api = field_text(file.clone(), "url")
+    let page = field_text(v.clone(), "html_url")
+    let ours = url.starts_with(prefix(["https://github.com/", REPO, "/releases/download/"]))
+        && api.starts_with(prefix(["https://api.github.com/repos/", REPO, "/releases/assets/"]))
+        && page.starts_with(prefix(["https://github.com/", REPO, "/releases/"]))
+    let whole = sum.len() == 64 && hex_all(sum.clone()) && size >= 1 && size <= LARGEST
+    if ours && whole {
+        .Some(Release { version, notes: notes(field_text(v.clone(), "body")), url, api, size, sum, page })
+    } else {
+        .None
+    }
+}
+
+fn field_text(v: smooth.jdom.J, key: str) -> str {
+    match v.get(key) {
+        .Some(x) => x.as_str() ?? "".clone(),
+        .None => "".clone(),
+    }
+}
+
+fn prefix(parts: [str]) -> str {
+    let out = ""
+    for p in parts { out.push(p) }
+    out
+}
+
+fn hex_all(s: str) -> bool {
+    if s.len() != 64 { return false }
+    for c in s.chars() {
+        let ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+        if !ok { return false }
+    }
+    true
+}
+
+/// The Markdown of a release as plain lines.
+fn notes(md: str) -> Vec<Note> {
+    let v: Vec<Note> = Vec.new()
+    // Whether the next line still belongs to the last one.
+    let on = false
+    for l0 in md.lines() {
+        let l = l0.trim()
+        if l.is_empty() || l.starts_with("<!--") {
+            on = false
+        } else if l.starts_with("#") {
+            let t = ""
+            for c in l.trim_start().chars() {
+                if c == 35 { continue }
+                t.push_scalar(c)
+            }
+            v.push(.Head { v: plain(t.trim().clone()) })
+            on = false
+        } else if l.starts_with("- ") || l.starts_with("* ") {
+            v.push(.Item { v: plain(l[2..l.len()].clone()) })
+            on = true
+        } else if on && v.len() > 0 && (matches_item(v[v.len() - 1].clone()) || matches_text(v[v.len() - 1].clone())) {
+            let last = v.len() - 1
+            let seg = plain(l.clone())
+            if matches_item(v[last].clone()) {
+                match v[last] { .Item { v: t } => { let n = join_text("", t.clone(), seg); v[last] = .Item { v: n } }, _ => {} }
+            } else {
+                match v[last] { .Text { v: t } => { let n = join_text("", t.clone(), seg); v[last] = .Text { v: n } }, _ => {} }
+            }
+        } else {
+            v.push(.Text { v: plain(l.clone()) })
+            on = true
+        }
+    }
+    let kept: Vec<Note> = Vec.new()
+    for n in v {
+        let empty = match n { .Head { v } => v.is_empty(), .Item { v } => v.is_empty(), .Text { v } => v.is_empty() }
+        if !empty { kept.push(n.clone()) }
+        if kept.len() >= 60 { break }
+    }
+    kept
+}
+
+fn matches_item(n: Note) -> bool { match n { .Item { .. } => true, _ => false } }
+fn matches_text(n: Note) -> bool { match n { .Text { .. } => true, _ => false } }
+
+fn join_text(_a: str, left: str, right: str) -> str {
+    let out = left.clone()
+    out.push(" ")
+    out.push(right)
+    out
+}
+
+/// Without the signs that make words bold, and with links reduced to their words.
+fn plain(s: str) -> str {
+    let out = ""
+    let rest = s.clone()
+    let i = 0
+    while i < rest.len() {
+        if rest.byte(i) == 91 {
+            if smooth.quickadd.find_opt(rest[i..rest.len()].clone(), "](") is .Some(b_off) {
+                let b = i + b_off
+                if smooth.quickadd.find_opt(rest[b..rest.len()].clone(), ")") is .Some(c_off) {
+                    let c = b + c_off
+                    out.push(rest[..i].clone())
+                    out.push(rest[i + 1 .. b].clone())
+                    rest = rest[c + 1 .. rest.len()].clone()
+                    i = 0
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    out.push(rest)
+    let cleaned = out.replace("**", "").replace("`", "").trim().clone()
+    let trimmed = ""
+    let n: u64 = 0
+    for c in cleaned.chars() {
+        if n >= 400 { break }
+        trimmed.push_scalar(c)
+        n += 1
+    }
+    trimmed
+}
+
+/// Kept in `update.json`.
+@derive(std.Json)
+pub struct Memory {
+    /// The version that ran last.
+    pub ran: str,
+    /// The newest one the user was told about.
+    pub told: str,
+    /// One that did not start and was taken back.
+    pub failed: str,
+}
+
+pub fn Memory.default() -> Memory {
+    Memory { ran: "", told: "", failed: "" }
+}
+
+pub enum News {
+    Updated,
+    Failed { v: str },
+}
+
+/// Called once at every start: is there something to say about the version now running?
+pub fn Memory.begin(mut m: Memory, own: Version) -> Option<News> {
+    let was_s = m.ran.clone()
+    m.ran = own.to_str()
+    let f = m.failed.clone()
+    m.failed = ""
+    if !f.is_empty() { return .Some(.Failed { v: f }) }
+    let was = Version.parse(was_s)
+    if was is .Some(w) && w.lt(own) { .Some(.Updated) } else { .None }
+}
+
+/// Whether this version is still news. It is only once.
+pub fn Memory.tell(mut m: Memory, v: Version) -> bool {
+    let old = Version.parse(m.told.clone())
+    let fresh = match old {
+        .Some(t) => t.lt(v),
+        .None => true,
+    }
+    if fresh { m.told = v.to_str() }
+    fresh
+}

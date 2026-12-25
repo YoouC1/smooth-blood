@@ -1,0 +1,189 @@
+/// The calculator inside search: `2*(3+4)`, `sqrt(2)`, `15% of 80`.
+/// Port of `crates/core/src/calc.rs`.
+namespace smooth.calc
+
+pub struct Parser {
+    c: Vec<std.text.Char>,
+    priv i: u64,
+    priv depth: u64,
+}
+
+pub fn eval(src: str) -> Option<f64> {
+    let t = src.trim()
+    let s = if t.ends_with("=") { t[..t.len() - 1].clone() } else { t.clone() }
+    let s = s.replace(",", ".").replace("×", "*").replace("÷", "/").replace(" of ", "*").replace(" z ", "*")
+    let digit = false
+    for c in s.chars() {
+        if c >= 48 && c <= 57 { digit = true }
+    }
+    if !digit && !s.contains("pi") { return .None }
+    // A bare number is not a calculation.
+    let bare = try {
+        let _ = std.num.parse_f64(s)?
+        true
+    } catch { _ => false }
+    if bare { return .None }
+    let chars: Vec<std.text.Char> = Vec.new()
+    for c in s.chars() {
+        if c != 32 && c != 9 && c != 10 && c != 13 { chars.push(c) }
+    }
+    let p = Parser { c: chars, i: 0, depth: 0 }
+    let v = p.sum()?
+    if p.i == p.c.len() && std.f64.is_finite(v) { .Some(v) } else { .None }
+}
+
+/// Format a result the way the reference does: whole numbers plainly, others with
+/// up to ten decimals and trailing zeros trimmed.
+pub fn show(v: f64) -> str {
+    if v == std.f64.trunc(v) && std.f64.abs(v) < 1e15 {
+        return show_i64(v.to_i64())
+    }
+    let neg = v < 0.0
+    let scaled = std.f64.round(std.f64.abs(v) * 1e10)
+    let whole = (scaled / 1e10).to_u64()
+    let frac = (scaled - whole.to_f64() * 1e10).to_u64()
+    let out = if neg { "-" } else { "" }
+    out.push(show_u64(whole))
+    if frac != 0 {
+        out.push(".")
+        let f = show_u64(frac)
+        let pad = 10 - f.len()
+        for _ in 0..pad { out.push("0") }
+        out.push(f)
+        while out.ends_with("0") { out = out[..out.len() - 1].clone() }
+        if out.ends_with(".") { out = out[..out.len() - 1].clone() }
+    }
+    out
+}
+
+pub fn show_u64(v: u64) -> str {
+    if v == 0 { return "0" }
+    let tmp: Vec<u8> = Vec.new()
+    let n = v
+    while n > 0 {
+        tmp.push((48 + n % 10).to_u8())
+        n /= 10
+    }
+    let out = ""
+    for i in 0..tmp.len() { out.push_scalar(tmp[tmp.len() - 1 - i].to_u32()) }
+    out
+}
+
+pub fn show_i64(v: i64) -> str {
+    if v < 0 {
+        let out = "-"
+        out.push(show_u64(v.unsigned_abs()))
+        out
+    } else {
+        show_u64(v.to_u64())
+    }
+}
+
+pub fn Parser.peek(p: Parser) -> Option<u32> {
+    if p.i < p.c.len() { .Some(p.c[p.i]) } else { .None }
+}
+
+fn Parser.eat(mut p: Parser, c: u32) -> bool {
+    if p.peek() == .Some(c) {
+        p.i += 1
+        true
+    } else {
+        false
+    }
+}
+
+pub fn Parser.sum(mut p: Parser) -> Option<f64> {
+    p.depth += 1
+    if p.depth > 64 { return .None }
+    let v = p.product()?
+    loop {
+        if p.eat(43) {
+            v += p.product()?
+        } else if p.eat(45) {
+            v -= p.product()?
+        } else {
+            p.depth -= 1
+            return .Some(v)
+        }
+    }
+}
+
+pub fn Parser.product(mut p: Parser) -> Option<f64> {
+    let v = p.unary()?
+    loop {
+        if p.eat(42) {
+            v *= p.unary()?
+        } else if p.eat(47) {
+            v /= p.unary()?
+        } else if p.peek() == .Some(40) {
+            v *= p.unary()?
+        } else {
+            return .Some(v)
+        }
+    }
+}
+
+pub fn Parser.unary(mut p: Parser) -> Option<f64> {
+    let neg = false
+    loop {
+        match p.peek() {
+            .Some(45) => {
+                neg = !neg
+                p.i += 1
+            }
+            .Some(43) => {
+                p.i += 1
+            }
+            _ => break,
+        }
+    }
+    let v = p.power()?
+    .Some(if neg { -v } else { v })
+}
+
+pub fn Parser.power(mut p: Parser) -> Option<f64> {
+    let b = p.atom()?
+    while p.eat(37) { b /= 100.0 }
+    if p.eat(94) {
+        p.depth += 1
+        if p.depth > 64 { return .None }
+        b = std.f64.pow(b, p.unary()?)
+        p.depth -= 1
+    }
+    .Some(b)
+}
+
+fn is_digit(c: u32) -> bool { c >= 48 && c <= 57 }
+fn is_alpha(c: u32) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
+
+pub fn Parser.atom(mut p: Parser) -> Option<f64> {
+    if p.eat(40) {
+        let v = p.sum()?
+        return if p.eat(41) { .Some(v) } else { .None }
+    }
+    let s = p.i
+    while p.peek() is .Some(c) && (is_digit(c) || c == 46) { p.i += 1 }
+    if p.i > s {
+        let num = ""
+        for k in s..p.i { num.push_scalar(p.c[k]) }
+        let r = std.num.parse_f64(num) catch { _ => return .None }
+        return .Some(r)
+    }
+    while p.peek() is .Some(c) && is_alpha(c) { p.i += 1 }
+    let name = ""
+    for k in s..p.i { name.push_scalar(p.c[k]) }
+    if name == "pi" { return .Some(std.f64.PI) }
+    if name == "e" { return .Some(std.f64.E) }
+    if !p.eat(40) { return .None }
+    let v = p.sum()?
+    if !p.eat(41) { return .None }
+    if name == "sqrt" { return .Some(std.f64.sqrt(v)) }
+    if name == "sin" { return .Some(std.f64.sin(v)) }
+    if name == "cos" { return .Some(std.f64.cos(v)) }
+    if name == "tan" { return .Some(std.f64.tan(v)) }
+    if name == "ln" { return .Some(std.f64.ln(v)) }
+    if name == "log" { return .Some(std.f64.log10(v)) }
+    if name == "abs" { return .Some(std.f64.abs(v)) }
+    if name == "round" { return .Some(std.f64.round(v)) }
+    .None
+}

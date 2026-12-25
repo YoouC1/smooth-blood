@@ -1,0 +1,173 @@
+namespace core_tests
+
+fn ok(src: str, want: str) {
+    let got = smooth.calc.eval(src)
+    let s = match got { .Some(v) => smooth.calc.show(v), .None => "none".clone() }
+    assert s == want
+}
+
+test "calc works" {
+    ok("2*(3+4)", "14")
+    ok("2+3*4-1", "13")
+    ok("-2^2", "-4")
+    ok("15% of 80", "12")
+    ok("1,5 * 2", "3")
+    ok("0.1+0.2", "0.3")
+    ok("sqrt(2)*10", "14.1421356237")
+    ok("2(3)", "6")
+    ok("2^3^2", "512")
+    let bad: [str; 7] = ["42", "disc", "3+", "1/0", "c++", "2026-", "x64"]
+    for b in bad { assert smooth.calc.eval(b).is_none() }
+    let deep = ""
+    for _ in 0..1000 { deep.push("(") }
+    assert smooth.calc.eval(deep).is_none()
+    let pow2 = ""
+    for _ in 0..1000 { pow2.push("2^") }
+    assert smooth.calc.eval(pow2).is_none()
+}
+
+test "date round trips and weekdays" {
+    let z: i64 = -20000
+    while z < 20000 {
+        assert smooth.date.Date.from_days(z).days() == z
+        z += 1
+    }
+    let d = smooth.date.Date.new(2026, 12, 24)
+    assert d.weekday() == 3
+    assert d.week_start(true) == smooth.date.Date.new(2026, 12, 21)
+    assert d.week_start(false) == smooth.date.Date.new(2026, 12, 20)
+    assert smooth.date.Date.new(2026, 1, 31).add_months(1) == smooth.date.Date.new(2026, 2, 28)
+    assert smooth.date.Date.new(2026, 1, 15).add_months(-1) == smooth.date.Date.new(2025, 12, 15)
+}
+
+test "date formats" {
+    assert smooth.date.stamp(smooth.date.Date.new(2026, 12, 25).at(14 * 60 + 3) + 7) == "2026-12-25 140307"
+    assert smooth.date.clock(0, false) == "12:00 AM"
+    assert smooth.date.clock(13 * 60 + 5, false) == "1:05 PM"
+    assert smooth.date.clock(13 * 60 + 5, true) == "13:05"
+    assert smooth.date.countdown(3723) == "1:02:03"
+    assert smooth.date.span(4 * 3600 + 13 * 60) == "4h 13m"
+    assert smooth.date.span(0) == "0m"
+    assert smooth.date.span(4) == "4s"
+    assert smooth.date.span(59) == "59s"
+    assert smooth.date.span(61) == "1m"
+    assert smooth.date.exact(90) == "1m 30s"
+    assert smooth.date.Date.parse("2026-02-30").is_none()
+    assert smooth.date.Date.parse("2026-02-28") == .Some(smooth.date.Date.new(2026, 2, 28))
+}
+
+test "quickadd understands" {
+    let t = smooth.date.Date.new(2026, 12, 24)
+    if smooth.quickadd.parse("Dentist 3pm", t) is .Some(e) {
+        assert e.title == "Dentist" && e.day == t && e.minutes_min == .Some(900)
+    } else { assert false }
+    if smooth.quickadd.parse("Dentist at 3 pm tomorrow", t) is .Some(e) {
+        assert e.title == "Dentist" && e.day == t.add(1) && e.minutes_min == .Some(900)
+    } else { assert false }
+    if smooth.quickadd.parse("Dentysta jutro o 15:30", t) is .Some(e) {
+        assert e.title == "Dentysta" && e.day == t.add(1) && e.minutes_min == .Some(930)
+    } else { assert false }
+    if smooth.quickadd.parse("Call Sam on Friday", t) is .Some(e) {
+        assert e.title == "Call Sam" && e.day == t.add(1) && e.minutes_min.is_none()
+    } else { assert false }
+    if smooth.quickadd.parse("Obiad w czwartek 12.00", t) is .Some(e) {
+        assert e.title == "Obiad" && e.day == t.add(7) && e.minutes_min == .Some(720)
+    } else { assert false }
+    if smooth.quickadd.parse("Buy 2 tickets", t) is .Some(e) {
+        assert e.title == "Buy 2 tickets" && e.day == t && e.minutes_min.is_none()
+    } else { assert false }
+    assert smooth.quickadd.parse("15:00", t).is_none()
+    assert smooth.quickadd.parse("  ", t).is_none()
+}
+
+test "quickadd durations" {
+    let cases: [[str; 2]; 10] = [["25", "1500"], ["10m", "600"], ["1h 30m", "5400"], ["1h30", "0"], ["90s", "90"], ["1:30", "90"], ["5 min", "300"], ["0", "0"], ["abc", "0"], ["99999999999999999999h", "0"]]
+    for c in cases {
+        let got = smooth.quickadd.duration(c[0]) ?? 0
+        assert smooth.calc.show_i64(got) == c[1]
+    }
+}
+
+fn best(q: str, names: [str]) -> str {
+    let bi = 0
+    let bs = 0
+    let have = false
+    for i in 0..names.len() {
+        if smooth.search.score(q, names[i].clone()) is .Some(s) {
+            if !have || s > bs { bs = s; bi = i; have = true }
+        }
+    }
+    if have { names[bi].clone() } else { "none".clone() }
+}
+
+test "search ranks" {
+    let apps: [str; 9] = ["Visual Studio Code", "Discord", "Disk Cleanup", "Microsoft Edge", "Settings", "Źródło", "Paint 3D", "Notepad++", "Steam"]
+    assert best("disc", apps.clone()) == "Discord"
+    assert best("vsc", apps.clone()) == "Visual Studio Code"
+    assert best("code", apps.clone()) == "Visual Studio Code"
+    assert best("zrodlo", apps.clone()) == "Źródło"
+    assert best("edge mic", apps.clone()) == "Microsoft Edge"
+    assert best("dscrd", apps.clone()) == "Discord"
+    assert best("qqq", apps.clone()) == "none"
+    assert best("", apps.clone()) == "none"
+    assert smooth.search.score("steam", "Steam").unwrap_or(0) > smooth.search.score("steam", "Steam Support Center").unwrap_or(0)
+    assert smooth.search.as_url("github.com/x") == .Some("https://github.com/x")
+    assert smooth.search.as_url("notes.txt").is_none()
+    assert smooth.search.as_url("hello world.com").is_none()
+    if smooth.search.shortcut("yt lo fi") is .Some(sc) {
+        assert sc.1 == "https://www.youtube.com/results?search_query=lo%20fi"
+    } else { assert false }
+    assert smooth.search.encode("zażółć") == "za%C5%BC%C3%B3%C5%82%C4%87"
+}
+
+test "one-time codes" {
+    assert smooth.codes.find("Your login code is 482913") == .Some("482913")
+    assert smooth.codes.find("482 913 to Twój kod weryfikacyjny") == .Some("482913")
+    assert smooth.codes.find("Verification code: 7KQ2XM") == .Some("7KQ2XM")
+    assert smooth.codes.find("Kod: 0042. Ważny 10 minut") == .Some("0042")
+    assert smooth.codes.find("G-123456 is your Google verification code") == .Some("123456")
+    let bad: [str; 5] = ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"]
+    for t in bad { assert smooth.codes.find(t).is_none() }
+}
+
+test "text box typing and selections" {
+    let t = smooth.edit.TextBox.empty()
+    let pieces: [str; 5] = ["ż", "ó", "ł", "w", "\n"]
+    for s in pieces { t.insert(s) }
+    assert t.text() == "żółw" && t.caret == 4
+    t.delete(.Left)
+    t.go(.Start, false)
+    t.delete(.Right)
+    assert t.text() == "ół" && t.caret == 0
+    let u = smooth.edit.TextBox.new("one two three")
+    u.go(.WordLeft, true)
+    assert u.selected() == "three"
+    u.insert("3")
+    assert u.text() == "one two 3"
+    u.select_all()
+    u.go(.Left, false)
+    assert u.caret == 0 && u.selected() == ""
+    u.go(.WordRight, false)
+    assert u.caret == 4
+    u.delete(.WordRight)
+    assert u.text() == "one 3"
+    u.insert("a\r\nb")
+    assert u.text() == "one a b3"
+}
+
+test "i18n plurals and dates" {
+    let p: [str; 3] = ["plik", "pliki", "plików"]
+    assert smooth.i18n.plural(false, 1, "file", "files", p.clone()) == "1 file"
+    assert smooth.i18n.plural(false, 2, "file", "files", p.clone()) == "2 files"
+    let days = ""
+    for d in 0..7 { days.push(smooth.i18n.capital(smooth.i18n.weekday(true, d))) }
+    assert days == "PoniedziałekWtorekŚrodaCzwartekPiątekSobotaNiedziela"
+    assert smooth.i18n.plural(true, 1, "file", "files", p.clone()) == "1 plik"
+    assert smooth.i18n.plural(true, 3, "file", "files", p.clone()) == "3 pliki"
+    assert smooth.i18n.plural(true, 5, "file", "files", p.clone()) == "5 plików"
+    assert smooth.i18n.plural(true, 12, "file", "files", p.clone()) == "12 plików"
+    assert smooth.i18n.plural(true, 22, "file", "files", p.clone()) == "22 pliki"
+    assert smooth.i18n.long_date(true, smooth.date.Date.new(2026, 12, 24)) == "czwartek, 24 grudnia"
+    assert smooth.i18n.long_date(false, smooth.date.Date.new(2026, 12, 24)) == "Thursday, December 24"
+    assert smooth.i18n.known("Settings")
+}

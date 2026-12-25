@@ -1,0 +1,309 @@
+namespace parser_tests
+
+fn near(a: f64, b: f64, eps: f64) -> bool {
+    std.f64.abs(a - b) <= eps
+}
+
+test "config round trip" {
+    let c = smooth.config.Config.default()
+    c.bar.icons.insert("app", "C:\\x.png")
+    c.weather.town = .Some(smooth.config.Town { name: "Łódź", r#region: "PL", lat: 51.7, lon: 19.4 })
+    c.bar.pins = .Some(["a"])
+    let text = c.to_toml()
+    let back = smooth.config.Config.parse(text)
+    assert back.bar.order == c.bar.order
+    assert back.look.tint == c.look.tint
+    assert back.weather.town is .Some(_)
+    if back.weather.town is .Some(t) { assert t.name == "Łódź" && t.r#region == "PL" && near(t.lat, 51.7, 1e-9) }
+    assert back.bar.pins == c.bar.pins
+    assert back.bar.icons.len() == 1
+}
+
+test "config one bad value costs one value" {
+    let c = smooth.config.Config.parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n")
+    assert c.look.glass is .Solid && c.look.tint == 0.62 && c.general.name == "Ola" && c.general.size is .Normal
+    for must in [smooth.config.Island.Pill, smooth.config.Island.Apps, smooth.config.Island.Status] {
+        let n: u32 = 0
+        for i in c.bar.order { if i == must { n += 1 } }
+        assert n == 1
+    }
+    let d = smooth.config.Config.parse("not toml [")
+    assert d.look.tint == 0.62 && d.general.name == ""
+}
+
+test "config values are clamped" {
+    let c = smooth.config.Config.parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n")
+    assert c.look.tint == 0.95 && c.look.accent == "" && c.alerts.seconds == 2
+    let ai = smooth.config.Ai.default()
+    assert ai.shown(0.25) == 0.75
+    let used = smooth.config.Config.parse("[ai]\ncount = \"used\"\n")
+    assert used.ai.shown(0.25) == 0.25
+}
+
+test "stash moves up and forgets" {
+    let s = smooth.stash.Stash.default()
+    for i in 0..smooth.stash.OTHERS {
+        let k = smooth.stash.StashKind.Text { v: smooth.calc.show_u64(i) }
+        assert s.push(k, 2, .None).len() == 0
+    }
+    let id = s.items[5].id
+    let again = s.items[5].kind.clone()
+    s.push(again, 3, .None)
+    assert s.items.len() == smooth.stash.OTHERS && s.items[0].id == id && s.items[0].at == 3
+    s.push(.Text { v: "one more" }, 4, .None)
+    assert s.items.len() == smooth.stash.OTHERS
+    let found = false
+    for i in s.items {
+        match i.kind { .Text { v } => { if v == "0" { found = true } }, _ => {} }
+    }
+    assert !found
+    s.items[0].pinned = true
+    s.clear()
+    assert s.items.len() == 1
+}
+
+test "stash finds and classifies" {
+    let s = smooth.stash.Stash.default()
+    s.push(.Text { v: "Zażółć gęślą jaźń" }, 1, .None)
+    s.push(.Image { v: "1.png" }, 2, .Some(smooth.stash.Picture { w: 8, h: 6, bytes: 900, shot: true }))
+    s.push(.Image { v: "2.png" }, 3, .Some(smooth.stash.Picture { w: 8, h: 6, bytes: 900, shot: false }))
+    s.push(.Files { v: ["C:\\Trip\\Beach.JPG", "C:\\Trip\\plan.pdf"] }, 4, .None)
+    s.push(.Text { v: "https://example.com/plan" }, 5, .None)
+    s.items[4].pinned = true
+    assert smooth.stash.Stash.find(s, false, "", .All) == [1, 5, 4, 3, 2]
+    assert smooth.stash.Stash.find(s, false, "gesla ZAZ", .All) == [1]
+    assert smooth.stash.Stash.find(s, false, "screenshot", .All) == [2]
+    assert smooth.stash.Stash.find(s, false, "picture", .All) == [4, 3, 2]
+    assert smooth.stash.Stash.find(s, false, "plan", .All) == [5, 4]
+    assert smooth.stash.Stash.find(s, false, "plan", .Files) == [4]
+    assert smooth.stash.Stash.find(s, false, "", .Pictures) == [4, 3, 2]
+    assert smooth.stash.Stash.find(s, false, "", .Texts) == [1, 5]
+    assert smooth.stash.Stash.find(s, false, "plan nothing", .All).len() == 0
+}
+
+test "stash big pictures make room" {
+    let big = smooth.stash.Picture { w: 8, h: 6, bytes: smooth.stash.PICTURE_BYTES / 2, shot: true }
+    let s = smooth.stash.Stash.default()
+    assert s.push(.Image { v: "1.png" }, 1, .Some(big)).len() == 0
+    assert s.push(.Image { v: "2.png" }, 2, .Some(big)).len() == 0
+    s.items[1].pinned = true
+    assert s.push(.Image { v: "3.png" }, 3, .Some(big)).len() == 0
+    assert s.push(.Image { v: "4.png" }, 4, .Some(big)) == ["2.png"]
+    let huge = smooth.stash.Picture { w: 8, h: 6, bytes: smooth.stash.PICTURE_BYTES * 2, shot: true }
+    assert s.push(.Image { v: "5.png" }, 5, .Some(huge)) == ["3.png", "4.png"]
+}
+
+test "layout places and grows" {
+    let items: Vec<smooth.layout.Item<u32>> = Vec.new()
+    items.push(smooth.layout.Item { kind: 1, w: 232.0 })
+    items.push(smooth.layout.Item { kind: 2, w: 230.0 })
+    items.push(smooth.layout.Item { kind: 3, w: 346.0 })
+    items.push(smooth.layout.Item { kind: 4, w: 96.0 })
+    let p = smooth.layout.row(move items, 1920.0, 8.0)
+    let last = p[p.len() - 1]
+    assert near(p[0].x, 1920.0 - last.x - last.w, 1.0)
+    for i in 0..(p.len() - 1) { assert near(p[i + 1].x - p[i].x - p[i].w - 8.0, 0.0, 1e-3) }
+    assert smooth.layout.fit_apps(5, 40.0, 10.0, 210.0) == 5
+    assert smooth.layout.fit_apps(6, 40.0, 10.0, 210.0) == 4
+    assert smooth.layout.fit_apps(3, 40.0, 10.0, 0.0) == 0
+    let c: Vec<f64> = [20.0, 60.0, 100.0, 140.0]
+    assert smooth.layout.drop_index(c, 1, 95.0) == 1
+    assert smooth.layout.drop_index(c, 1, 101.0) == 2
+    assert smooth.layout.drop_index(c, 1, 500.0) == 3
+    assert smooth.layout.drop_index(c, 3, 19.0) == 0
+    let v: Vec<u32> = [1, 2, 3, 4]
+    smooth.layout.move_item(mut v, 0, 2)
+    assert v == [2, 3, 1, 4]
+}
+
+test "a dropped window stays on its screen" {
+    let work = shapes.rect(-1920.0, 360.0, 1920.0, 1040.0)
+    assert smooth.layout.land((800.0, 600.0), (-960.0, 880.0), work) == shapes.rect(-1360.0, 580.0, 800.0, 600.0)
+    assert smooth.layout.land((800.0, 600.0), (-1919.0, 361.0), work) == shapes.rect(-1920.0, 360.0, 800.0, 600.0)
+    assert smooth.layout.land((2560.0, 1400.0), (-5.0, 900.0), work) == work
+}
+
+test "tasks arrange and match" {
+    let w: Vec<(i64, str)> = [(1, "x"), (2, "b"), (3, "y"), (4, "x")]
+    let pins: Vec<str> = ["a", "b"]
+    let order: Vec<str> = Vec.new()
+    let t = smooth.tasks.arrange(mut order, pins, w, Vec.new())
+    let ids = ""
+    for x in t { ids.push(x.id) }
+    assert ids == "abxy"
+    assert t[2].windows == [1, 4] && !t[2].pinned && t[0].windows.len() == 0
+    let apps: Vec<(str, str)> = [("Brave", "C:\\Brave\\brave.exe"), ("Discord.Discord", "C:\\L\\Discord\\Update.exe"), ("Edge", "C:\\Edge\\msedge.exe"), ("Kit", "C:\\Windows\\explorer.exe"), ("Microsoft.Windows.Explorer", "")]
+    assert smooth.tasks.match_app("", "C:\\Windows\\Explorer.EXE", apps.clone()) == .Some(4)
+    assert smooth.tasks.match_app("brave", "C:\\other.exe", apps.clone()) == .Some(0)
+    assert smooth.tasks.match_app("", "c:\\edge\\MSEDGE.exe", apps.clone()) == .Some(2)
+    assert smooth.tasks.match_app("", "C:\\L\\Discord\\app-1.0\\Discord.exe", apps.clone()) == .Some(1)
+    assert smooth.tasks.match_app("Unknown", "C:\\L\\tool.exe", apps.clone()).is_none()
+}
+
+test "toast finds who wrote" {
+    let f = smooth.toast.face("<toast><image placement=\"hero\" src=\"C:\\a.png\"/><image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"C:\\b &amp; c.png\"/></toast>")
+    if f is .Some(x) { assert x.path == "C:\\b & c.png" && x.round } else { assert false }
+    let g = smooth.toast.face("<image src='file:///C%3A%5CTemp%5Cz%C4%85b.png' placement = 'appLogoOverride'/>")
+    if g is .Some(x) { assert x.path == "C:\\Temp\\ząb.png" && !x.round } else { assert false }
+    let h = smooth.toast.face("<image id=\"1\" placement=\"appLogoOverride\" src=\"C:\\Temp/x\"/>")
+    if h is .Some(x) { assert x.path == "C:\\Temp\\x" } else { assert false }
+    assert smooth.toast.face("").is_none()
+    assert smooth.toast.face("<image placement=\"appLogoOverride\" src=\"https://example.com/a.png\"/>").is_none()
+    assert smooth.toast.face("<image placement=\"appLogoOverride\" xsrc=\"C:\\a.png\"/>").is_none()
+}
+
+test "feeds read answers" {
+    let t = smooth.feeds.towns("{\"results\":[{\"name\":\"London\",\"admin1\":\"England\",\"country\":\"United Kingdom\",\"latitude\":51.5,\"longitude\":-0.1},{\"name\":\"London\",\"admin1\":\"Ontario\",\"country\":\"Canada\",\"latitude\":42.9,\"longitude\":-81.2}]}")
+    assert t.len() == 2 && t[1].r#region == "Ontario, Canada"
+    assert smooth.feeds.towns("{}").len() == 0 && smooth.feeds.towns("x").len() == 0
+    let w = smooth.feeds.weather("{\"current\":{\"time\":\"2026-12-24T11:15\",\"temperature_2m\":5.1,\"apparent_temperature\":2.0,\"wind_speed_10m\":9,\"relative_humidity_2m\":80,\"weather_code\":61,\"is_day\":1},\"hourly\":{\"time\":[\"2026-12-24T10:00\",\"2026-12-24T11:00\",\"2026-12-24T12:00\"],\"temperature_2m\":[4,5,6],\"weather_code\":[3,61,0],\"precipitation_probability\":[1,2,3]},\"daily\":{\"time\":[\"2026-12-24\"],\"temperature_2m_min\":[1],\"temperature_2m_max\":[7],\"weather_code\":[95]}}")
+    if w is .Some(x) { assert x.sky is .Rain && x.hours.len() == 2 && x.hours[0].0 == 11 && x.days[0].3 is .Storm } else { assert false }
+    assert smooth.feeds.weather("{}").is_none()
+    let h = "<td data-date=\"2026-12-24\" id=\"d-0-1\" data-level=\"3\" role=\"x\"></td><td data-date=\"2026-12-23\" id=\"d-0-0\" data-level=\"0\"></td><tool-tip id=\"t1\" for=\"d-0-1\" x>13 contributions on December 24th.</tool-tip><tool-tip for=\"d-0-0\">No contributions on December 23rd.</tool-tip>"
+    let cs = smooth.feeds.contributions(h)
+    assert cs.len() == 2 && cs[0] == (smooth.date.Date.new(2026, 12, 23), 0, 0) && cs[1] == (smooth.date.Date.new(2026, 12, 24), 3, 13)
+    assert smooth.feeds.vdf("\"AppState\"\n{\n\t\"appid\"\t\t\"322170\"\n\t\"name\"\t\t\"Geometry Dash\"\n}", "name") == ["Geometry Dash"]
+}
+
+fn ical(body: str, from: smooth.date.Date, days: i64) -> Vec<str> {
+    let t = "BEGIN:VCALENDAR\r\n"
+    t.push(body.replace("\n", "\r\n"))
+    t.push("\r\nEND:VCALENDAR")
+    let out: Vec<str> = Vec.new()
+    for e in smooth.ics.events(t, from, from.add(days), { u => u + 3600 }) {
+        let s = smooth.date.Date.of(e.start).key()
+        s.push(" ")
+        s.push(smooth.date.clock(smooth.date.minutes(e.start), true))
+        out.push(s)
+    }
+    out
+}
+
+test "ics single, folded and utc" {
+    let r = ical("BEGIN:VEVENT\nSUMMARY:Design\\, rev\n iew\nDTSTART:20261224T130000Z\nDTEND:20261224T140000Z\nBEGIN:VALARM\nSUMMARY:no\nEND:VALARM\nEND:VEVENT", smooth.date.Date.new(2026, 12, 24), 1)
+    assert r == ["2026-12-24 14:00"]
+    let folded = "BEGIN:VEVENT\nSUMMARY:Design\\, rev\n iew\nDTSTART:20261224T130000Z\nEND:VEVENT"
+    let x = ical(folded, smooth.date.Date.new(2026, 12, 24), 1)
+    assert x.len() == 1
+}
+
+test "ics weekly with exceptions and moves" {
+    let r = ical("BEGIN:VEVENT\nUID:a\nSUMMARY:Standup\nDTSTART;TZID=Europe/Warsaw:20261130T093000\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR\nEXDATE;TZID=Europe/Warsaw:20261225T093000\nEND:VEVENT\nBEGIN:VEVENT\nUID:a\nRECURRENCE-ID:20261223T093000\nSUMMARY:Standup late\nDTSTART:20261223T110000\nEND:VEVENT", smooth.date.Date.new(2026, 12, 21), 7)
+    assert r == ["2026-12-21 9:30", "2026-12-23 11:00"]
+}
+
+fn one_rule(rule: str, start: str, from: smooth.date.Date, days: i64) -> Vec<str> {
+    let b = "BEGIN:VEVENT\nSUMMARY:x\nDTSTART:"
+    b.push(start)
+    b.push("\nRRULE:")
+    b.push(rule)
+    b.push("\nEND:VEVENT")
+    ical(b, from, days)
+}
+
+test "ics rules" {
+    assert one_rule("FREQ=DAILY;COUNT=3", "20261224T100000", smooth.date.Date.new(2026, 12, 20), 30).len() == 3
+    assert one_rule("FREQ=DAILY;INTERVAL=2;UNTIL=20261230", "20261224T100000", smooth.date.Date.new(2026, 12, 20), 30).len() == 4
+    let m = one_rule("FREQ=MONTHLY;BYDAY=-1FR", "20261127T100000", smooth.date.Date.new(2026, 12, 1), 31)
+    assert m.len() == 1
+    let m2 = one_rule("FREQ=MONTHLY;BYDAY=2TU", "20261110T100000", smooth.date.Date.new(2026, 12, 1), 31)
+    assert m2.len() == 1
+    assert one_rule("FREQ=MONTHLY", "20260131T100000", smooth.date.Date.new(2026, 3, 1), 31).len() == 1
+    let y = one_rule("FREQ=YEARLY", "19900315", smooth.date.Date.new(2027, 3, 1), 31)
+    assert y == ["2027-03-15 0:00"]
+    assert one_rule("FREQ=SECONDLY", "20261224T100000", smooth.date.Date.new(2026, 12, 24), 1).len() == 1
+}
+
+test "ics garbage is harmless" {
+    assert smooth.ics.events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", smooth.date.Date.new(2026, 1, 1), smooth.date.Date.new(2026, 2, 1), { x => x }).len() == 0
+}
+
+fn answer(change: str) -> Option<smooth.release.Release> {
+    let json = "{\"tag_name\":\"v0.3.0\",\"draft\":false,\"prerelease\":false,\"html_url\":\"https://github.com/fursonek/smooth/releases/tag/v0.3.0\",\"body\":\"## New\\r\\n\\r\\n- **Updates** from the [program](https://x.y/z) itself,\\r\\n  with `notes`\\r\\n* Second\\r\\n\\r\\nThanks!\\r\\n\",\"assets\":[{\"name\":\"smooth.exe\",\"size\":3000000,\"digest\":\"sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD\",\"url\":\"https://api.github.com/repos/fursonek/smooth/releases/assets/1\",\"browser_download_url\":\"https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe\"}]}"
+    let _ = change
+    let out = json.replace("__PRERELEASE__", "false")
+    smooth.release.read(out)
+}
+
+test "release version and notes" {
+    assert smooth.release.Version.parse("v0.2.10") == .Some(smooth.release.Version.new(0, 2, 10))
+    assert smooth.release.Version.parse("1.0.0").unwrap_or(smooth.release.Version.new(0, 0, 0)).cmp(smooth.release.Version.parse("0.99.99").unwrap_or(smooth.release.Version.new(9, 9, 9))) > 0
+    let bad: [str; 7] = ["", "v", "1.2", "1.2.3.4", "0.3.0-beta", "1.+2.3", "1.2.99999999999"]
+    for b in bad { assert smooth.release.Version.parse(b).is_none() }
+    let r = answer("")
+    if r is .Some(rel) {
+        assert rel.version == smooth.release.Version.new(0, 3, 0) && rel.size == 3000000
+        assert rel.sum.starts_with("ba7816bf")
+        assert rel.notes.len() == 4
+    } else { assert false }
+    assert smooth.release.read("{\"message\": \"Not Found\"}").is_none()
+    assert smooth.release.read("{\"tag_name\":\"v0.3.0\",\"prerelease\":true}").is_none()
+}
+
+test "update memory tells once" {
+    let m = smooth.release.Memory.default()
+    assert m.tell(smooth.release.Version.new(0, 3, 0)) && !m.tell(smooth.release.Version.new(0, 3, 0)) && !m.tell(smooth.release.Version.new(0, 2, 9)) && m.tell(smooth.release.Version.new(0, 3, 1))
+    let b = smooth.release.Memory.default()
+    assert b.begin(smooth.release.Version.new(0, 2, 0)).is_none()
+    assert b.begin(smooth.release.Version.new(0, 3, 0)) is .Some(.Updated)
+    assert b.begin(smooth.release.Version.new(0, 3, 0)).is_none()
+    b.failed = "0.3.1"
+    assert b.begin(smooth.release.Version.new(0, 2, 0)) is .Some(.Failed { .. })
+    assert b.begin(smooth.release.Version.new(0, 2, 0)).is_none()
+}
+
+test "removal matches by name, icon and place" {
+    let l: Vec<smooth.removal.Entry> = Vec.new()
+    l.push(smooth.removal.Entry { key: "a", name: "7-Zip 24.08 (x64)", place: "", icon: "C:\\Program Files\\7-Zip\\7zFM.exe", command: "\"C:\\Program Files\\7-Zip\\Uninstall.exe\"" })
+    l.push(smooth.removal.Entry { key: "b", name: "Microsoft Visual Studio Code (User)", place: "C:\\Users\\a\\AppData\\Local\\Programs\\Microsoft VS Code\\", icon: "", command: "\"C:\\Users\\a\\AppData\\Local\\Programs\\Microsoft VS Code\\unins000.exe\"" })
+    l.push(smooth.removal.Entry { key: "c", name: "Dock version 3.1", place: "", icon: "", command: "D:\\Dock App\\uninst.exe" })
+    l.push(smooth.removal.Entry { key: "d", name: "Mail", place: "C:\\Program Files\\", icon: "", command: "C:\\Program Files\\Mail\\un.exe" })
+    let es = smooth.removal.Entries.new(l.clone())
+    let a = es.find("7-Zip File Manager", "C:\\Program Files\\7-Zip\\7zFM.exe")
+    if a is .Some(x) { assert x.name == "7-Zip 24.08 (x64)" } else { assert false }
+    let b = es.find("Visual Studio Code", "c:\\users\\a\\appdata\\local\\programs\\microsoft vs code\\Code.exe")
+    if b is .Some(x) { assert x.name == "Microsoft Visual Studio Code (User)" } else { assert false }
+    let c = es.find("Dock", "E:\\elsewhere\\dock.exe")
+    if c is .Some(x) { assert x.name == "Dock version 3.1" } else { assert false }
+    assert es.find("Paint", "C:\\Program Files\\Paint\\paint.exe").is_none()
+    assert es.find("Paint", "").is_none()
+    assert smooth.removal.split("\"C:\\A b\\u.exe\"  /uninstall \"x y\"", false) == ("C:\\A b\\u.exe", "/uninstall \"x y\"")
+    assert smooth.removal.split("MsiExec.exe /X{1}", false) == ("MsiExec.exe", "/X{1}")
+    assert smooth.removal.split("winget uninstall x", false) == ("winget", "uninstall x")
+    assert smooth.removal.msi("MsiExec.exe /I{AB}") == "MsiExec.exe /X{AB}"
+    assert smooth.removal.title("Dock", smooth.removal.Entry { key: "", name: "Dock version 3.1", place: "", icon: "", command: "" }) == "Dock"
+}
+
+test "usage reads claude, codex, t3 and own" {
+    let day = smooth.date.DAY
+    let p = smooth.usage.claude("{\"model\":{},\"rate_limits\":{\"five_hour\":{\"used_percentage\":34,\"resets_at\":1000},\"seven_day\":{\"used_percentage\":58.5,\"resets_at\":2000}}}", 5)
+    if p is .Some(x) {
+        assert x.windows.len() == 2 && x.windows[0].used == 34.0 && x.windows[0].resets_at == 1000 && x.windows[0].length == 18000
+        assert x.windows[1].used == 58.5 && x.windows[1].length == 7 * day
+    } else { assert false }
+    assert smooth.usage.claude("{\"rate_limits\":{}}", 0).is_none()
+    assert smooth.usage.claude("nope", 0).is_none()
+    let f = "{\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":10.0,\"window_minutes\":300,\"resets_at\":50}}}}\n{\"x\":1}\n{\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":46.0,\"window_minutes\":300,\"resets_at\":99},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":10}}}}\nbroken rate_limits"
+    if smooth.usage.codex(f, 100) is .Some(x) {
+        assert x.windows.len() == 2 && x.windows[0].used == 46.0 && x.windows[0].resets_at == 99 && x.windows[1].resets_at == 110
+    } else { assert false }
+    let t3 = "{\"displayName\":\"Work\",\"driver\":\"cursor\",\"instanceId\":\"cursor_work\",\"enabled\":true,\"auth\":{\"x\":1},\"usageLimits\":{\"checkedAt\":\"1970-01-02T00:00:10.500Z\",\"windows\":[{\"id\":\"a\",\"kind\":\"monthly\",\"label\":\"Other Models\",\"usedPercent\":100,\"resetsAt\":\"1970-01-03T01:00:00.000Z\",\"windowDurationMins\":44640},{\"id\":\"t\",\"kind\":\"monthly\",\"label\":\"Overall\",\"usedPercent\":66.6,\"resetsAt\":\"1970-01-03T01:00:00.000Z\",\"windowDurationMins\":44640}],\"resetCredits\":{\"availableCount\":2}}}"
+    if smooth.usage.t3(t3) is .Some(x) {
+        assert x.id == "cursor_work" && x.name == "Work" && x.maker == "Cursor" && x.seen == day + 10 && x.spare == 2
+        assert x.windows[1].used == 66.6 && x.windows[1].resets_at == 2 * day + 3600 && x.windows[1].length == 44640 * 60
+        if x.main(.Fullest, 0) is .Some(w) { assert w.used == 66.6 } else { assert false }
+    } else { assert false }
+    assert smooth.usage.own("[{\"name\":\"Budget\",\"windows\":[{\"label\":\"Tokens\",\"used\":5,\"of\":20,\"resets_at\":\"1970-01-02\",\"minutes\":60}]},{\"name\":\"empty\",\"windows\":[]},7]", "f", 9).len() == 1
+    let own = smooth.usage.own("[{\"name\":\"Budget\",\"windows\":[{\"label\":\"Tokens\",\"used\":5,\"of\":20,\"resets_at\":\"1970-01-02\",\"minutes\":60}]}]", "f", 9)
+    assert own.len() == 1 && own[0].id == "f#Budget" && own[0].windows[0].used == 25.0 && own[0].windows[0].resets_at == day && own[0].seen == 9
+}
+
+test "usage predicts and seats" {
+    let w = smooth.usage.Window { label: "", used: 80.0, resets_at: 18000, length: 18000 }
+    if w.runs_out(9000) is .Some(s) { assert near(s.to_f64(), 2250.0, 3.0) } else { assert false }
+    assert w.current(18000).used == 0.0
+    assert w.gone(9000) == .Some(0.5)
+    assert smooth.usage.turn(89.0, 91.0) is .Some(.NearlyOut)
+    assert smooth.usage.turn(95.0, 89.0) is .None
+    assert smooth.usage.turn(95.0, 0.0) is .Some(.Fresh)
+}

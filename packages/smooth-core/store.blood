@@ -1,0 +1,196 @@
+/// Things the user keeps: to-dos, own events, screen time. Plain JSON files, written atomically.
+/// Port of `crates/core/src/store.rs`.
+namespace smooth.store
+
+pub fn is_not_found(e: std.sys.IoError) -> bool {
+    let _ = e
+    false
+}
+
+/// The text of a file, or `None` if there is no such file. UTF-16 (with BOM) and UTF-8 BOM are
+/// accepted; a file that is not proper text is copied to `.bad` first.
+pub fn read(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = try {
+        std.sys.Fs.read(path)?
+    } catch { _ => return .None }
+    let b = bytes.view_of()
+    if b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE {
+        let units: Vec<u16> = Vec.new()
+        let i: u64 = 2
+        while i + 1 < b.len() {
+            units.push((b[i].to_u16()) | (b[i + 1].to_u16() << 8))
+            i += 2
+        }
+        return .Some(from_utf16(units))
+    }
+    let start = if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF { 3 } else { 0 }
+    let body = b[start..b.len()]
+    let valid = try { std.bytes.validate_utf8(body)?; true } catch { _ => false }
+    if !valid {
+        copy_bad(path)
+        return .Some(std.text.from_utf8_lossy(body))
+    }
+    .Some(std.text.from_utf8_slice(body) catch { _ => std.text.from_utf8_lossy(body) })
+}
+
+fn copy_bad(path: str) needs { std.sys.Fs } {
+    let _ = std.sys.Fs.copy_file(path, bad_path(path)) catch { _ => 0 }
+}
+
+pub fn bad_path(path: str) -> str {
+    // `foo.json` -> `foo.bad`
+    let dot = try { path.rfind(".")? } catch { _ => return path.clone() }
+    let slash = try { path.rfind("/")? } catch { _ => 0 }
+    if dot > slash {
+        let out = path[..dot].clone()
+        out.push(".bad")
+        out
+    } else {
+        path.clone()
+    }
+}
+
+fn from_utf16(units: Vec<u16>) -> str {
+    let out = ""
+    for u in units {
+        if u >= 0xD800 && u <= 0xDBFF { out.push_scalar(0xFFFD) }
+        else if u >= 0xDC00 && u <= 0xDFFF { out.push_scalar(0xFFFD) }
+        else { out.push_scalar(u.to_u32()) }
+    }
+    out
+}
+
+/// Reads a file, or gives the default. A file that makes no sense is kept as `.bad`.
+pub fn load<T: std.Json + std.Clone>(path: str, _default: T) -> T needs { std.sys.Fs } {
+    let .Some(text) = read(path) else { return _default.clone() }
+    let got = std.json.decode<T>(text) catch { _ => {
+        let _ = std.sys.Fs.copy_file(path, bad_path(path)) catch { _ => 0 }
+        return _default.clone()
+    } }
+    got
+}
+
+pub fn save<T: std.Json>(path: str, value: T) -> bool needs { std.sys.Fs } {
+    let text = std.json.encode(value)
+    write_atomic(path, text)
+}
+
+pub fn write_atomic(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let dir = std.path.parent(path) catch { _ => "" }
+    if !dir.is_empty() { try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () } }
+    try {
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+        true
+    } catch { _ => false }
+}
+
+/// A timer that outlives a restart of the program.
+@derive(std.Json)
+pub struct KeptTimer {
+    pub total: i64,
+    /// Milliseconds that were left when it was written down.
+    pub left: i64,
+    /// That moment, in seconds since 1970.
+    pub at: i64,
+    pub paused: bool,
+    pub focus: bool,
+}
+
+/// Milliseconds left now, if it still runs.
+pub fn KeptTimer.now(t: KeptTimer, utc: i64) -> Option<i64> {
+    let gone: i64 = if t.paused { 0 } else { std.num.max(utc - t.at, 0) * 1000 }
+    let left = t.left - gone
+    if t.total > 0 && left > 0 { .Some(left) } else { .None }
+}
+
+@derive(std.Json)
+pub struct Todo {
+    pub text: str,
+    pub done: bool,
+    pub day: smooth.date.Date,
+}
+
+@derive(std.Json)
+pub struct OwnEvent {
+    pub title: str,
+    pub start: i64,
+}
+
+@derive(std.Json)
+pub struct ScreenTime {
+    /// Day → app → seconds. Stored as pairs to keep the order stable in JSON.
+    pub days: Vec<ScreenDay>,
+}
+
+@derive(std.Json)
+pub struct ScreenDay {
+    pub key: str,
+    pub apps: Vec<ScreenApp>,
+}
+
+@derive(std.Json)
+pub struct ScreenApp {
+    pub name: str,
+    pub secs: i64,
+}
+
+pub fn ScreenTime.default() -> ScreenTime {
+    ScreenTime { days: Vec.new() }
+}
+
+pub fn ScreenTime.add(mut s: ScreenTime, day: smooth.date.Date, app: str, secs: i64) {
+    let key = day.key()
+    let found = false
+    for i in 0..s.days.len() {
+        if s.days[i].key == key {
+            found = true
+            let hit = false
+            for j in 0..s.days[i].apps.len() {
+                if s.days[i].apps[j].name == app {
+                    s.days[i].apps[j].secs += secs
+                    hit = true
+                }
+            }
+            if !hit { s.days[i].apps.push(ScreenApp { name: app.clone(), secs }) }
+        }
+    }
+    if !found {
+        let apps: Vec<ScreenApp> = Vec.new()
+        apps.push(ScreenApp { name: app.clone(), secs })
+        s.days.push(ScreenDay { key: key.clone(), apps })
+    }
+    let oldest = day.add(-60).key()
+    let kept: Vec<ScreenDay> = Vec.new()
+    for i in 0..s.days.len() {
+        if s.days[i].key >= oldest { kept.push(s.days[i].clone()) }
+    }
+    s.days = kept
+}
+
+pub fn ScreenTime.total(s: ScreenTime, day: smooth.date.Date) -> i64 {
+    let key = day.key()
+    let total = 0
+    for d in s.days {
+        if d.key == key {
+            for a in d.apps { total += a.secs }
+        }
+    }
+    total
+}
+
+pub fn ScreenTime.top(s: ScreenTime, day: smooth.date.Date, n: u64) -> Vec<(str, i64)> {
+    let key = day.key()
+    let out: Vec<(str, i64)> = Vec.new()
+    for d in s.days {
+        if d.key == key {
+            for a in d.apps { out.push((a.name.clone(), a.secs)) }
+        }
+    }
+    out.sort_by { (a, b) -> std.Ordering =>
+        if a.1 != b.1 { if a.1 > b.1 { .Less } else { .Greater } }
+        else if a.0 < b.0 { .Less } else if a.0 > b.0 { .Greater } else { .Equal }
+    }
+    let kept: Vec<(str, i64)> = Vec.new()
+    for i in 0..std.num.min(n, out.len()) { kept.push((out[i].0.clone(), out[i].1)) }
+    kept
+}

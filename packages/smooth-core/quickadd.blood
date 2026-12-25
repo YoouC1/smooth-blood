@@ -1,0 +1,259 @@
+/// "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" → a title, a day and maybe a time.
+/// Port of `crates/core/src/quickadd.rs`.
+namespace smooth.quickadd
+pub fn find_opt(s: str, needle: str) -> Option<u64> {
+    try { .Some(s.find(needle)?) } catch { _ => .None }
+}
+
+
+pub const DAY_MAX: i64 = 86400
+
+pub struct Entry {
+    pub title: str,
+    pub day: smooth.date.Date,
+    /// Minutes after midnight. `None` means a thing to do, not an appointment.
+    pub minutes_min: Option<i64>,
+}
+
+fn ws_split(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let cur = ""
+    for c in s.chars() {
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            if !cur.is_empty() {
+                out.push(cur.clone())
+                cur = ""
+            }
+        } else {
+            cur.push_scalar(c)
+        }
+    }
+    if !cur.is_empty() { out.push(cur.clone()) }
+    out
+}
+
+pub fn split_ws(s: str) -> Vec<str> {
+    ws_split(s)
+}
+
+fn trim_punct(s: str) -> str {
+    let a = s.trim_start()
+    if a.is_empty() { return "" }
+    let start = 0
+    let end = a.len()
+    while start < end {
+        let b = a.byte(start)
+        if b == 44 || b == 59 { start += 1 } else { break }
+    }
+    while end > start {
+        let b = a.byte(end - 1)
+        if b == 44 || b == 59 { end -= 1 } else { break }
+    }
+    a[start..end].clone()
+}
+
+fn time(tok: str) -> Option<i64> {
+    let t = tok.lower()
+    let body = t
+    let pm: Option<bool> = .None
+    if t.ends_with("pm") {
+        body = t[..t.len() - 2]
+        pm = .Some(true)
+    } else if t.ends_with("am") {
+        body = t[..t.len() - 2]
+        pm = .Some(false)
+    }
+    let hh: i64 = 0
+    let mm: i64 = 0
+    let body_owned = body.clone()
+    let colon = find_opt(body_owned, ":")
+    let dot = find_opt(body_owned, ".")
+    let sep: Option<u64> = match (colon, dot) {
+        (.Some(x), .Some(y)) => .Some(std.num.min(x, y)),
+        (.Some(x), .None) => .Some(x),
+        (.None, .Some(y)) => .Some(y),
+        _ => .None,
+    }
+    match sep {
+        .Some(at) => {
+            let rest = body_owned[at + 1 .. body_owned.len()].clone()
+            if rest.len() != 2 { return .None }
+            let h = smooth.date.parse_i64_opt(body_owned[..at].clone())?
+            let m = smooth.date.parse_i64_opt(rest)?
+            hh = h
+            mm = m
+        }
+        .None => {
+            if pm is .None { return .None }
+            let h = smooth.date.parse_i64_opt(body_owned)?
+            hh = h
+            mm = 0
+        }
+    }
+    let h24 = match pm {
+        .Some(p) => {
+            if hh < 1 || hh > 12 { return .None }
+            let base = hh % 12
+            if p { base + 12 } else { base }
+        }
+        .None => hh,
+    }
+    if h24 >= 0 && h24 < 24 && mm >= 0 && mm < 60 { .Some(h24 * 60 + mm) } else { .None }
+}
+
+fn day_hit(low: str, today: smooth.date.Date) -> Option<smooth.date.Date> {
+    if low == "today" || low == "dzisiaj" || low == "dziś" || low == "dzis" { return .Some(today) }
+    if low == "tomorrow" || low == "jutro" { return .Some(today.add(1)) }
+    if low == "pojutrze" { return .Some(today.add(2)) }
+    let wd: i64 = if low == "monday" || low == "mon" || low == "poniedziałek" || low == "poniedzialek" || low == "pon" {
+        0
+    } else if low == "tuesday" || low == "tue" || low == "wtorek" || low == "wt" {
+        1
+    } else if low == "wednesday" || low == "wed" || low == "środa" || low == "środę" || low == "sroda" || low == "srode" || low == "śr" {
+        2
+    } else if low == "thursday" || low == "thu" || low == "czwartek" || low == "czw" {
+        3
+    } else if low == "friday" || low == "fri" || low == "piątek" || low == "piatek" || low == "pt" {
+        4
+    } else if low == "saturday" || low == "sat" || low == "sobota" || low == "sobotę" || low == "sobote" || low == "sob" {
+        5
+    } else if low == "sunday" || low == "sun" || low == "niedziela" || low == "niedzielę" || low == "niedziele" || low == "nd" {
+        6
+    } else {
+        -1
+    }
+    if wd < 0 { return .None }
+    let ahead = smooth.date.rem_euclid(wd - today.weekday(), 7)
+    .Some(today.add(if ahead == 0 { 7 } else { ahead }))
+}
+
+fn drop_joiner(mut words: Vec<str>) {
+    if words.len() > 0 {
+        let w = words[words.len() - 1].lower()
+        if w == "at" || w == "on" || w == "o" || w == "w" || w == "we" || w == "na" || w == "@" {
+            let _ = words.pop() ?? ""
+        }
+    }
+}
+
+pub fn parse(text: str, today: smooth.date.Date) -> Option<Entry> {
+    let day = today
+    let minutes: Option<i64> = .None
+    let words: Vec<str> = Vec.new()
+    let toks = ws_split(text)
+    let i = 0
+    while i < toks.len() {
+        let raw = toks[i]
+        let low = trim_punct(raw).lower()
+        i += 1
+        if minutes is .None {
+            if i < toks.len() {
+                let next = toks[i].lower()
+                if next == "pm" || next == "am" {
+                    let joined = low.clone()
+                    joined.push(next)
+                    let m = time(joined)
+                    if m is .Some(v) {
+                        minutes = .Some(v)
+                        i += 1
+                        drop_joiner(mut words)
+                        continue
+                    }
+                }
+            }
+            let m = time(low.clone())
+            if m is .Some(v) {
+                minutes = .Some(v)
+                drop_joiner(mut words)
+                continue
+            }
+        }
+        if day == today {
+            let hit = day_hit(low.clone(), today)
+            if hit is .Some(d) {
+                day = d
+                drop_joiner(mut words)
+                continue
+            }
+        }
+        words.push(raw.clone())
+    }
+    let title = ""
+    for k in 0..words.len() {
+        if k > 0 { title.push(" ") }
+        title.push(words[k])
+    }
+    let title = trim_title(title)
+    if title.is_empty() { .None } else { .Some(Entry { title, day, minutes_min: minutes }) }
+}
+
+fn trim_title(s: str) -> str {
+    let t = s.trim()
+    let start = 0
+    let end = t.len()
+    while start < end {
+        let b = t.byte(start)
+        if b == 44 || b == 32 { start += 1 } else { break }
+    }
+    while end > start {
+        let b = t.byte(end - 1)
+        if b == 44 || b == 32 { end -= 1 } else { break }
+    }
+    t[start..end].clone()
+}
+
+/// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
+pub fn duration(text: str) -> Option<i64> {
+    let t = text.trim().lower()
+    if smooth.date.parse_i64_opt(t.clone()) is .Some(m) {
+        if m >= 1 && m <= 1440 { return .Some(m * 60) }
+    }
+    if find_opt(t, ":") is .Some(at) {
+        let m = t[..at].clone()
+        let s = t[at + 1 .. t.len()].clone()
+        let .Some(mm) = smooth.date.parse_i64_opt(m.trim().clone()) else { return .None }
+        let .Some(ss) = smooth.date.parse_i64_opt(s.trim().clone()) else { return .None }
+        let v = mm * 60 + ss
+        if v > 0 && v <= DAY_MAX { return .Some(v) }
+        return .None
+    }
+    let total: i64 = 0
+    let num = ""
+    let unit = ""
+    for c in t.chars() {
+        if c >= 48 && c <= 57 {
+            if !unit.is_empty() {
+                let .Some(add) = unit_value(num, unit) else { return .None }
+                if add > DAY_MAX || total > DAY_MAX - add { return .None }
+                total = total + add
+                num = ""
+                unit = ""
+            }
+            num.push_scalar(c)
+        } else if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+            unit.push_scalar(c)
+        }
+    }
+    if !num.is_empty() || !unit.is_empty() {
+        let .Some(add) = unit_value(num, unit) else { return .None }
+        if add > DAY_MAX || total > DAY_MAX - add { return .None }
+        total = total + add
+    }
+    if total > 0 && total <= DAY_MAX { .Some(total) } else { .None }
+}
+
+fn unit_value(num: str, unit: str) -> Option<i64> {
+    if num.is_empty() && unit.is_empty() { return .Some(0) }
+    let k = if unit == "h" || unit == "hr" || unit == "hour" || unit == "hours" || unit == "godz" || unit == "g" {
+        3600
+    } else if unit == "m" || unit == "min" || unit == "mins" || unit == "minutes" || unit == "minut" {
+        60
+    } else if unit == "s" || unit == "sec" || unit == "secs" || unit == "sek" {
+        1
+    } else {
+        return .None
+    }
+    let .Some(n) = smooth.date.parse_i64_opt(num) else { return .None }
+    if n > DAY_MAX / k { return .None }
+    .Some(n * k)
+}

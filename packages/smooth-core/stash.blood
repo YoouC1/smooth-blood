@@ -1,0 +1,344 @@
+/// What was copied, newest first: texts, files, pictures, codes from messages.
+/// Port of `crates/core/src/stash.rs`.
+namespace smooth.stash
+
+@derive(std.Eq, std.Json)
+pub enum StashKind {
+    Text { v: str },
+    Files { v: Vec<str> },
+    Image { v: str },
+    Code { code: str, from: str },
+}
+
+/// What is known about a picture besides its name.
+@derive(Copy, std.Eq, std.Json)
+pub struct Picture {
+    pub w: u32,
+    pub h: u32,
+    pub bytes: u64,
+    /// Taken of the screen, and not copied from somewhere.
+    pub shot: bool,
+}
+
+pub fn Picture.default() -> Picture {
+    Picture { w: 0, h: 0, bytes: 0, shot: false }
+}
+
+@derive(std.Json)
+pub struct StashItem {
+    pub id: u64,
+    pub at: i64,
+    pub pinned: bool,
+    pub kind: StashKind,
+    pub picture: Option<Picture>,
+}
+
+/// A part of the list.
+@derive(Copy, std.Eq)
+pub enum Sort { All, Pictures, Texts, Files }
+
+pub fn Sort.all() -> [Sort; 4] {
+    [.All, .Pictures, .Texts, .Files]
+}
+
+pub fn is_picture(path: str) -> bool {
+    let base = ""
+    let slash = try { path.rfind("/")? } catch { _ => 0 }
+    let bslash = try { path.rfind("\\")? } catch { _ => 0 }
+    let at = std.num.max(slash, bslash)
+    if at > 0 { base = path[at + 1 .. path.len()].clone() } else { base = path.clone() }
+    let dot = try { base.rfind(".")? } catch { _ => return false }
+    let ext = base[dot + 1 .. base.len()].lower()
+    ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "webp" || ext == "bmp" || ext == "tif"
+        || ext == "tiff" || ext == "heic" || ext == "avif" || ext == "ico"
+}
+
+/// Did a picture on the clipboard come from a program that takes screenshots?
+pub fn is_shot(program: str, keys: Option<u64>) -> bool {
+    let slash = try { program.rfind("/")? } catch { _ => 0 }
+    let bslash = try { program.rfind("\\")? } catch { _ => 0 }
+    let at = std.num.max(slash, bslash)
+    let base = if at > 0 { program[at + 1 .. program.len()].lower() } else { program.lower() }
+    let p = if base.ends_with(".exe") { base[..base.len() - 4].clone() } else { base.clone() }
+    let takers: [str; 16] = ["snippingtool", "screenclippinghost", "screensketch", "sharex", "greenshot", "lightshot", "flameshot", "picpick",
+        "snagit", "snipaste", "pixpin", "ksnip", "gyazo", "monosnap", "fscapture", "winsnap"]
+    for t in takers { if p.starts_with(t) { return true } }
+    let helper = p == "" || p == "explorer" || p == "csrss" || p == "svchost" || p == "dllhost" || p == "shellexperiencehost" || p == "applicationframehost"
+    if !helper { return false }
+    match keys {
+        .Some(s) => s <= 60,
+        .None => false,
+    }
+}
+
+pub fn StashItem.face(i: StashItem) -> Option<str> {
+    match i.kind {
+        .Image { v } => .Some(v.clone()),
+        .Files { v } => {
+            for f in v { if is_picture(f) { return .Some(f.clone()) } }
+            .None
+        }
+        _ => .None,
+    }
+}
+
+pub fn StashItem.shot(i: StashItem) -> bool {
+    match i.picture {
+        .Some(p) => p.shot,
+        .None => false,
+    }
+}
+
+/// The address, when the text is nothing else.
+pub fn StashItem.link(i: StashItem) -> Option<str> {
+    match i.kind {
+        .Text { v } => {
+            let t = v.trim()
+            let plain = (t.starts_with("https://") || t.starts_with("http://")) && t.len() > 10
+            if !plain { return .None }
+            for c in t.chars() { if c == 32 || c == 9 || c == 10 || c == 13 { return .None } }
+            .Some(t.clone())
+        }
+        _ => .None,
+    }
+}
+
+/// The colour, when the text is `#rrggbb` and nothing else.
+pub fn StashItem.color(i: StashItem) -> Option<shapes.color.Color> {
+    match i.kind {
+        .Text { v } => {
+            let t = v.trim()
+            if t.len() == 7 && t.starts_with("#") {
+                shapes.color.Color.parse(t.clone())
+            } else {
+                .None
+            }
+        }
+        _ => .None,
+    }
+}
+
+/// The beginning of a text in one line.
+pub fn StashItem.line(i: StashItem) -> str {
+    let t = ""
+    match i.kind {
+        .Text { v } => t = v.clone(),
+        .Code { code, .. } => t = code.clone(),
+        _ => return "".clone(),
+    }
+    let head = t.trim_start()
+    let out = ""
+    let n: u64 = 0
+    for c in head.chars() {
+        if n >= 400 { break }
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            if !out.is_empty() && !out.ends_with(" ") { out.push_scalar(32) }
+        } else {
+            out.push_scalar(c)
+        }
+        n += 1
+    }
+    out.trim().clone()
+}
+
+pub fn StashItem.is(i: StashItem, s: Sort) -> bool {
+    match s {
+        .All => true,
+        .Pictures => i.face().is_some(),
+        .Texts => match i.kind { .Text { .. } => true, .Code { .. } => true, _ => false },
+        .Files => match i.kind { .Files { .. } => true, _ => false },
+    }
+}
+
+pub fn StashItem.words(i: StashItem, polish: bool) -> str {
+    let t = ""
+    match i.kind {
+        .Text { v } => {
+            let n: u64 = 0
+            for c in v.chars() { if n >= 20000 { break }; t.push_scalar(c); n += 1 }
+        }
+        .Files { v } => {
+            for f in v { t.push(f); t.push("\n") }
+        }
+        .Code { code, from } => {
+            t.push(code)
+            t.push("\n")
+            t.push(from)
+            t.push("\ncode\n")
+            t.push(smooth.i18n.tr(polish, "Code"))
+        }
+        .Image { .. } => {}
+    }
+    if i.face().is_some() {
+        t.push("\npicture\n")
+        t.push(smooth.i18n.tr(polish, "Picture"))
+    }
+    if i.shot() {
+        t.push("\nscreenshot\n")
+        t.push(smooth.i18n.tr(polish, "Screenshot"))
+    }
+    if i.link().is_some() { t.push("\nlink") }
+    let out = ""
+    for c in t.chars() { out.push_scalar(smooth.search.fold(c)) }
+    out
+}
+
+pub fn StashItem.weight(i: StashItem) -> u64 {
+    match i.kind {
+        .Image { .. } => match i.picture { .Some(p) => p.bytes, .None => 0u64 },
+        .Text { v } => v.len(),
+        _ => 0,
+    }
+}
+
+pub fn StashItem.is_image(i: StashItem) -> bool {
+    match i.kind { .Image { .. } => true, _ => false }
+}
+
+@derive(std.Json)
+pub struct Stash {
+    pub items: Vec<StashItem>,
+    pub next: u64,
+}
+
+pub fn Stash.default() -> Stash {
+    Stash { items: Vec.new(), next: 0 }
+}
+
+pub const PICTURES: u64 = 60
+pub const OTHERS: u64 = 150
+pub const PICTURE_BYTES: u64 = 400000000
+pub const TEXT_BYTES: u64 = 1500000
+
+fn images(v: Vec<StashItem>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for i in v {
+        match i.kind {
+            .Image { v: f } => out.push(f.clone()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The same thing copied again moves up. Returns image files that fell out.
+pub fn Stash.push(mut s: Stash, kind: StashKind, at: i64, picture: Option<Picture>) -> Vec<str> {
+    let found: i64 = -1
+    for i in 0..s.items.len() {
+        if s.items[i].kind == kind { found = i.to_i64(); break }
+    }
+    let new_item = StashItem { id: 0, at, pinned: false, kind: kind.clone(), picture: .None }
+    if found >= 0 {
+        let idx = found.to_u64()
+        new_item = s.items.remove(idx) catch { _ => StashItem { id: 0, at, pinned: false, kind: kind.clone(), picture: .None } }
+    } else {
+        s.next += 1
+        new_item.id = s.next
+    }
+    new_item.at = at
+    if picture is .Some(p) {
+        let was_shots = new_item.shot()
+        new_item.picture = .Some(Picture { shot: p.shot || was_shots, w: p.w, h: p.h, bytes: p.bytes })
+    }
+    let image = new_item.is_image()
+    s.items.insert(0, new_item) catch { _ => () }
+    s.trim(image)
+}
+
+/// Let go of the oldest ones of a kind while there are too many. The newest always stays.
+fn Stash.trim(mut s: Stash, image: bool) -> Vec<str> {
+    let most = if image { PICTURES } else { OTHERS }
+    let bytes = if image { PICTURE_BYTES } else { TEXT_BYTES }
+    let gone: Vec<StashItem> = Vec.new()
+    loop {
+        let of: Vec<u64> = Vec.new()
+        for i in 0..s.items.len() {
+            if !s.items[i].pinned && s.items[i].is_image() == image { of.push(i) }
+        }
+        let sum: u64 = 0
+        for i in of { sum += s.items[i].weight() }
+        if of.len() > 1 && (of.len() > most || sum > bytes) {
+            let last = of[of.len() - 1]
+            let got: Option<StashItem> = try { Option.Some(s.items.remove(last)?) } catch { _ => Option.None }
+            if got is .Some(item) { gone.push(item) } else { break }
+        } else {
+            break
+        }
+    }
+    let out: Vec<str> = Vec.new()
+    for i in gone {
+        match i.kind { .Image { v } => out.push(v.clone()), _ => {} }
+    }
+    out
+}
+
+pub fn Stash.get(s: Stash, id: u64) -> Option<StashItem> {
+    for i in s.items { if i.id == id { return .Some(i.clone()) } }
+    .None
+}
+
+pub fn Stash.remove(mut s: Stash, id: u64) -> Vec<str> {
+    let gone: Vec<StashItem> = Vec.new()
+    let keep: Vec<StashItem> = Vec.new()
+    for i in 0..s.items.len() {
+        if s.items[i].id == id { gone.push(s.items[i].clone()) } else { keep.push(s.items[i].clone()) }
+    }
+    s.items = keep
+    let out: Vec<str> = Vec.new()
+    for i in gone {
+        match i.kind { .Image { v } => out.push(v.clone()), _ => {} }
+    }
+    out
+}
+
+/// Pinned things survive.
+pub fn Stash.clear(mut s: Stash) -> Vec<str> {
+    let gone: Vec<StashItem> = Vec.new()
+    let keep: Vec<StashItem> = Vec.new()
+    for i in 0..s.items.len() {
+        if s.items[i].pinned { keep.push(s.items[i].clone()) } else { gone.push(s.items[i].clone()) }
+    }
+    s.items = keep
+    let out: Vec<str> = Vec.new()
+    for i in gone {
+        match i.kind { .Image { v } => out.push(v.clone()), _ => {} }
+    }
+    out
+}
+
+/// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
+pub fn Stash.find(s: Stash, polish: bool, query: str, sort: Sort) -> Vec<u64> {
+    let words: Vec<str> = Vec.new()
+    for w in smooth.quickadd.split_ws(query) {
+        let folded = ""
+        for c in w.chars() { folded.push_scalar(smooth.search.fold(c)) }
+        words.push(folded)
+    }
+    let matched: Vec<StashItem> = Vec.new()
+    for i in s.items {
+        if !i.is(sort) { continue }
+        let ok = true
+        if words.len() > 0 {
+            let t = i.words(polish)
+            for w in words { if !t.contains(w) { ok = false } }
+        }
+        if ok { matched.push(i.clone()) }
+    }
+    let pinned: Vec<StashItem> = Vec.new()
+    let rest: Vec<StashItem> = Vec.new()
+    for i in matched {
+        if i.pinned { pinned.push(i.clone()) } else { rest.push(i.clone()) }
+    }
+    let out: Vec<u64> = Vec.new()
+    for i in pinned { out.push(i.id) }
+    for i in rest { out.push(i.id) }
+    out
+}
+
+fn images_vec(v: Vec<StashItem>) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    for i in v {
+        match i.kind { .Image { v: f } => out.push(f.clone()), _ => {} }
+    }
+    out
+}

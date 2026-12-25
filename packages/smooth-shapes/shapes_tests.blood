@@ -1,0 +1,52 @@
+
+
+test "hsl round trip" {
+    let cases: [u32; 5] = [0x336699, 0xffcc00, 0x10ff80, 0x7f7f7f, 0xd76689]
+    for c in cases {
+        let (h, s, l) = shapes.color.rgb(c).hsl()
+        assert shapes.color.Color.from_hsl(h, s, l).hex() == shapes.color.rgb(c).hex()
+    }
+}
+
+fn repeat_pixel(hex: u32, n: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new()
+    for _ in 0..n {
+        out.push(((hex >> 16) & 255).to_u8())
+        out.push(((hex >> 8) & 255).to_u8())
+        out.push((hex & 255).to_u8())
+        out.push(255)
+    }
+    out
+}
+
+test "accent follows the image" {
+    let px = repeat_pixel(0x808080, 600)
+    for b in repeat_pixel(0xd05070, 300) { px.push(b) }
+    for b in repeat_pixel(0x3060c0, 100) { px.push(b) }
+    let (h, _, _) = shapes.color.accent(px.view_of()).unwrap_or(shapes.color.rgb(0)).hsl()
+    assert !(h >= 20.0 && h <= 330.0)
+    assert shapes.color.accent(repeat_pixel(0x404040, 100).view_of()).is_none()
+    assert shapes.color.accent([]).is_none()
+}
+
+test "text is readable on every accent" {
+    for step in 0..24 {
+        let h = step.to_f64() * 15.0
+        for dark in [true, false] {
+            let p = shapes.color.Palette.new(dark, shapes.color.vivid(shapes.color.Color.from_hsl(h, 0.9, 0.4)), 0.7)
+            assert p.text.contrast(p.solid) > 7.0
+            assert p.on_accent.contrast(p.accent) > 3.0
+        }
+    }
+}
+
+test "rects cut and lay out" {
+    let r = shapes.rect(10.0, 20.0, 100.0, 50.0)
+    assert r.right() == 110.0 && r.bottom() == 70.0 && r.contains(10.0, 20.0) && !r.contains(110.0, 20.0)
+    let top = r.cut_top(10.0)
+    assert top.h == 10.0 && r.y == 30.0 && r.h == 40.0
+    let left = r.cut_left(20.0)
+    assert left.w == 20.0 && r.x == 30.0 && r.w == 80.0
+    let cols = shapes.rect(0.0, 0.0, 100.0, 10.0).columns(4, 4.0)
+    assert cols.len() == 4 && cols[0].w == 22.0 && cols[3].x == 78.0
+}

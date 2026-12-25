@@ -1,0 +1,293 @@
+/// Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
+/// Port of `crates/core/src/search.rs`.
+namespace smooth.search
+
+fn is_upper(c: std.text.Char) -> bool {
+    (c >= 65 && c <= 90) || c == 0xC1 || c == 0xC0 || c == 0xC2 || c == 0xC4 || c == 0xC3 || c == 0xC5 || c == 0x106 || c == 0xC7 || c == 0x10C
+        || c == 0x118 || c == 0xC9 || c == 0xC8 || c == 0xCA || c == 0xCB || c == 0x11A || c == 0xCD || c == 0xCC || c == 0xCE || c == 0xCF
+        || c == 0x141 || c == 0x143 || c == 0xD1 || c == 0x147 || c == 0xD3 || c == 0xD2 || c == 0xD4 || c == 0xD6 || c == 0xD5 || c == 0xD8
+        || c == 0x15A || c == 0x160 || c == 0xDA || c == 0xD9 || c == 0xDB || c == 0xDC || c == 0x16E || c == 0x179 || c == 0x17B || c == 0x17D
+        || c == 0xDD || c == 0x178 || c == 0x104 || c == 0x102 || c == 0x110 || c == 0x112
+}
+
+fn is_lower(c: std.text.Char) -> bool {
+    (c >= 97 && c <= 122) || (c >= 0xDF && c <= 0x17E)
+}
+
+fn is_alnum(c: std.text.Char) -> bool {
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c >= 128
+}
+
+pub fn fold(c: std.text.Char) -> std.text.Char {
+    let lu: u32 = if is_upper(c) {
+        if c >= 65 && c <= 90 { c + 32 }
+        else if c == 0x104 { 0x105 }
+        else if c == 0x106 { 0x107 }
+        else if c == 0x118 { 0x119 }
+        else if c == 0x141 { 0x142 }
+        else if c == 0x143 { 0x144 }
+        else if c == 0xD3 { 0xF3 }
+        else if c == 0x15A { 0x15B }
+        else if c == 0x179 { 0x17A }
+        else if c == 0x17B { 0x17C }
+        else if c == 0xC1 { 0xE1 }
+        else if c == 0xC0 { 0xE0 }
+        else if c == 0xC2 { 0xE2 }
+        else if c == 0xC4 { 0xE4 }
+        else if c == 0xC3 { 0xE3 }
+        else if c == 0xC5 { 0xE5 }
+        else if c == 0xC7 { 0xE7 }
+        else if c == 0x10C { 0x10D }
+        else if c == 0xC9 { 0xE9 }
+        else if c == 0xC8 { 0xE8 }
+        else if c == 0xCA { 0xEA }
+        else if c == 0xCB { 0xEB }
+        else if c == 0x11A { 0x11B }
+        else if c == 0xCD { 0xED }
+        else if c == 0xCC { 0xEC }
+        else if c == 0xCE { 0xEE }
+        else if c == 0xCF { 0xEF }
+        else if c == 0xD1 { 0xF1 }
+        else if c == 0x147 { 0x148 }
+        else if c == 0xD2 { 0xF2 }
+        else if c == 0xD4 { 0xF4 }
+        else if c == 0xD6 { 0xF6 }
+        else if c == 0xD5 { 0xF5 }
+        else if c == 0xD8 { 0xF8 }
+        else if c == 0x160 { 0x161 }
+        else if c == 0xDA { 0xFA }
+        else if c == 0xD9 { 0xF9 }
+        else if c == 0xDB { 0xFB }
+        else if c == 0xDC { 0xFC }
+        else if c == 0x16E { 0x16F }
+        else if c == 0x17D { 0x17E }
+        else if c == 0xDD { 0xFD }
+        else if c == 0x178 { 0xFF }
+        else { c }
+    } else {
+        c
+    }
+    let l = std.text.Char(lu)
+    if l == 0x105 || l == 0xE1 || l == 0xE0 || l == 0xE2 || l == 0xE4 || l == 0xE3 || l == 0xE5 || l == 0x104 { 'a' }
+    else if l == 0x107 || l == 0xE7 || l == 0x10D || l == 0x106 { 'c' }
+    else if l == 0x119 || l == 0xE9 || l == 0xE8 || l == 0xEA || l == 0xEB || l == 0x11B || l == 0x118 { 'e' }
+    else if l == 0xED || l == 0xEC || l == 0xEE || l == 0xEF { 'i' }
+    else if l == 0x142 || l == 0x141 { 'l' }
+    else if l == 0x144 || l == 0xF1 || l == 0x148 || l == 0x143 { 'n' }
+    else if l == 0xF3 || l == 0xF2 || l == 0xF4 || l == 0xF6 || l == 0xF5 || l == 0xF8 { 'o' }
+    else if l == 0x15B || l == 0x161 || l == 0xDF || l == 0x160 { 's' }
+    else if l == 0xFA || l == 0xF9 || l == 0xFB || l == 0xFC || l == 0x16F { 'u' }
+    else if l == 0x17A || l == 0x17C || l == 0x17E { 'z' }
+    else if l == 0xFD || l == 0xFF { 'y' }
+    else if l == 0x104 { 'a' }
+    else { l }
+}
+
+fn fold_str(s: str) -> Vec<std.text.Char> {
+    let out: Vec<std.text.Char> = Vec.new()
+    for c in s.chars() { out.push(fold(c)) }
+    out
+}
+
+/// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
+pub fn score(query: str, name: str) -> Option<i64> {
+    let low = fold_str(name)
+    let n = low.len()
+    let starts: Vec<bool> = Vec.new()
+    for i in 0..n {
+        let c = low[i]
+        let st = i == 0
+        if !st {
+            let p = low[i - 1]
+            if !is_alnum(p) { st = true }
+        }
+        if !st && is_upper(name_char(name, i)) && is_lower(name_char(name, i - 1)) { st = true }
+        if !st && c >= 48 && c <= 57 && !(low[i - 1] >= 48 && low[i - 1] <= 57) { st = true }
+        starts.push(st)
+    }
+    let total = 0
+    let any = false
+    for word in smooth.quickadd.split_ws(query) {
+        any = true
+        let q = fold_str(word)
+        let s = word_score(q, low, starts)?
+        total += s
+    }
+    if any { .Some(total - n.to_i64() / 4) } else { .None }
+}
+
+fn name_char(name: str, i: u64) -> std.text.Char {
+    let k = 0
+    for c in name.chars() {
+        if k == i { return c }
+        k += 1
+    }
+    'a'
+}
+
+fn vec_eq(a: Vec<std.text.Char>, b: Vec<std.text.Char>) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+fn word_score(q: Vec<std.text.Char>, low: Vec<std.text.Char>, starts: Vec<bool>) -> Option<i64> {
+    let n = q.len()
+    let m = low.len()
+    if n > m { return .None }
+    let found = false
+    let best: i64 = 0
+    if n > 0 {
+        for i in 0..(m - n + 1) {
+            let same = true
+            for k in 0..n { if low[i + k] != q[k] { same = false } }
+            if same {
+                let s: i64 = if i == 0 && n == m {
+                    1000
+                } else if i == 0 {
+                    800
+                } else if starts[i] {
+                    600
+                } else {
+                    300 - std.num.min(i, 40).to_i64()
+                }
+                if !found || s + n.to_i64() * 4 > best {
+                    best = s + n.to_i64() * 4
+                    found = true
+                }
+            }
+        }
+    }
+    if found { return .Some(best) }
+    // Initials: "vsc" finds Visual Studio Code.
+    let initials: Vec<std.text.Char> = Vec.new()
+    for i in 0..m {
+        if is_alnum(low[i]) && starts[i] { initials.push(low[i]) }
+    }
+    if n >= 2 && initials.len() >= n {
+        let same = true
+        for i in 0..n { if initials[i] != q[i] { same = false } }
+        if same { return .Some(500 + n.to_i64() * 4) }
+    }
+    // Letters in order, starting at a word, without big holes.
+    if n < 3 { return .None }
+    let have = false
+    let best_sub: i64 = 0
+    for s in 0..m {
+        if low[s] == q[0] && starts[s] {
+            let at = s
+            let gaps: i64 = 0
+            let ok = true
+            for k in 1..n {
+                let next: i64 = -1
+                let j = at + 1
+                while j < m {
+                    if low[j] == q[k] {
+                        next = j.to_i64()
+                        break
+                    }
+                    j += 1
+                }
+                if next < 0 {
+                    ok = false
+                    break
+                }
+                gaps += next - at.to_i64() - 1
+                at = next.to_u64()
+            }
+            if ok && gaps <= n.to_i64() {
+                let v = 200 - gaps * 15
+                if !have || v > best_sub {
+                    best_sub = v
+                    have = true
+                }
+            }
+        }
+    }
+    if have { .Some(best_sub) } else { .None }
+}
+
+/// `yt lofi` and friends. Returns the label and the address.
+pub fn shortcut(query: str) -> Option<(str, str)> {
+    let t = query.trim()
+    let at = smooth.quickadd.find_opt(t, " ")?
+    let key = t[..at].lower()
+    let rest = t[at + 1 .. t.len()].trim()
+    if rest.is_empty() { return .None }
+    let name = ""
+    let base = ""
+    if key == "yt" {
+        name = "YouTube"
+        base = "https://www.youtube.com/results?search_query="
+    } else if key == "gh" {
+        name = "GitHub"
+        base = "https://github.com/search?q="
+    } else if key == "wiki" || key == "w" {
+        name = "Wikipedia"
+        base = "https://en.wikipedia.org/w/index.php?search="
+    } else if key == "maps" {
+        name = "Google Maps"
+        base = "https://www.google.com/maps/search/"
+    } else if key == "so" {
+        name = "Stack Overflow"
+        base = "https://stackoverflow.com/search?q="
+    } else if key == "crates" {
+        name = "crates.io"
+        base = "https://crates.io/search?q="
+    } else {
+        return .None
+    }
+    let url = base.clone()
+    url.push(encode(rest))
+    .Some((name.clone(), url))
+}
+
+pub fn encode(s: str) -> str {
+    let HEX: [u8; 16] = b"0123456789ABCDEF"
+    let out = ""
+    let i = 0
+    while i < s.len() {
+        let b = if s.len() > 0 { s.byte(i) } else { 0 }
+        let keep = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 46 || b == 126
+        if keep {
+            out.push_scalar(b.to_u32())
+        } else {
+            out.push("%")
+            out.push_scalar(HEX[b >> 4].to_u32())
+            out.push_scalar(HEX[b & 15].to_u32())
+        }
+        i += 1
+    }
+    out
+}
+
+/// `example.com/x` typed into search is an address, `file.txt` is not.
+pub fn as_url(q: str) -> Option<str> {
+    let q = q.trim()
+    if q.is_empty() { return .None }
+    for c in q.chars() {
+        if c == 32 || c == 9 || c == 10 || c == 13 { return .None }
+    }
+    if q.starts_with("https://") || q.starts_with("http://") {
+        return if q.len() > 10 { .Some(q.clone()) } else { .None }
+    }
+    let slash = smooth.quickadd.find_opt(q, "/") ?? q.len()
+    let host = q[..slash].clone()
+    if !host.contains(".") || host.starts_with(".") { return .None }
+    let tld = ""
+    if smooth.quickadd.find_opt(host.clone(), ".") is .Some(_) {
+        let last = try { host.rfind(".")? } catch { _ => 0 }
+        tld = host[last + 1 .. host.len()].clone()
+    }
+    let _ = slash
+    let known = tld == "com" || tld == "org" || tld == "net" || tld == "io" || tld == "dev" || tld == "pl" || tld == "eu" || tld == "de"
+        || tld == "uk" || tld == "app" || tld == "ai" || tld == "gg" || tld == "tv" || tld == "me" || tld == "co" || tld == "gov"
+        || tld == "edu" || tld == "xyz" || tld == "rs"
+    if known {
+        let out = "https://"
+        out.push(q)
+        .Some(out)
+    } else {
+        .None
+    }
+}

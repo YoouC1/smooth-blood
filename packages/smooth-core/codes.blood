@@ -1,0 +1,122 @@
+/// Finds one-time codes in notification text. Runs on this PC only.
+/// Port of `crates/core/src/codes.rs`.
+namespace smooth.codes
+pub fn find_opt(s: str, needle: str) -> Option<u64> {
+    try { .Some(s.find(needle)?) } catch { _ => .None }
+}
+
+
+const HINTS: [str; 27] = [
+    "code", "otp", "one-time", "one time", "passcode", "verification", "verify", "login", "log in", "sign in", "sign-in",
+    "2fa", "kod", "kodu", "kodem", "hasło jednorazowe", "weryfik", "logowani", "autoryz", "uwierzyteln", "código",
+    "codigo", "codice", "bestätigung", "bestatigung", "passcode", "verification",
+]
+
+fn is_digit(c: u32) -> bool { c >= 48 && c <= 57 }
+fn is_alnum(c: u32) -> bool { is_digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
+fn is_upper_or_digit(c: u32) -> bool { is_digit(c) || (c >= 65 && c <= 90) }
+
+fn plausible(chars: Vec<std.text.Char>) -> bool {
+    let n = chars.len()
+    let digits: u64 = 0
+    for c in chars { if is_digit(c) { digits += 1 } }
+    if digits == n {
+        if !(n >= 4 && n <= 8) { return false }
+        if n == 4 {
+            let c0 = chars[0]
+            let c1 = chars[1]
+            if (c0 == 49 && c1 == 57) || (c0 == 50 && c1 == 48) { return false }
+        }
+        return true
+    }
+    if !(n >= 6 && n <= 8) { return false }
+    if digits < 1 { return false }
+    for c in chars { if !is_upper_or_digit(c) { return false } }
+    true
+}
+
+pub fn find(text: str) -> Option<str> {
+    let low = text.lower()
+    let hint_at = 0
+    let found = false
+    for h in HINTS {
+        let at = find_opt(low, h)
+        if at is .Some(a) {
+            if !found { hint_at = a }
+            found = true
+        }
+    }
+    if !found { return .None }
+    let all: Vec<std.text.Char> = Vec.new()
+    for c in text.chars() { all.push(c) }
+    let toks: Vec<(u64, str, bool)> = Vec.new()
+    let i = 0
+    while i < all.len() {
+        if is_alnum(all[i]) {
+            let s = i
+            while i < all.len() && is_alnum(all[i]) { i += 1 }
+            let money = false
+            if s > 0 {
+                let b = all[s - 1]
+                if b == 36 || b == 8364 || b == 163 || b == 35 || b == 46 || b == 44 || b == 58 || b == 47 || b == 43 || b == 64 { money = true }
+            }
+            if i < all.len() {
+                let b = all[i]
+                if b == 58 || b == 47 || b == 37 || b == 64 { money = true }
+            }
+            if i + 1 < all.len() {
+                let b = all[i]
+                if (b == 46 || b == 44) && is_digit(all[i + 1]) { money = true }
+            }
+            let bad = money
+            if bad && s > 0 && all[s - 1] == 58 && (s < 2 || !is_digit(all[s - 2])) { bad = false }
+            let tok = ""
+            for k in s..i { tok.push_scalar(all[k]) }
+            toks.push((s, tok, bad))
+        } else {
+            i += 1
+        }
+    }
+    // "482 913" and "482-913" are one code.
+    let cands: Vec<(u64, str)> = Vec.new()
+    if toks.len() >= 2 {
+        for w in 0..(toks.len() - 1) {
+            let a = toks[w]
+            let b = toks[w + 1]
+            if a.1.len() == 3 && b.1.len() == 3 && all_digits(a.1) && all_digits(b.1) && b.0 == a.0 + 4 && !a.2 && !b.2 {
+                let joined = a.1.clone()
+                joined.push(b.1)
+                cands.push((a.0, joined))
+            }
+        }
+    }
+    for t in toks {
+        if !t.2 {
+            let cs: Vec<std.text.Char> = Vec.new()
+            for c in t.1.chars() { cs.push(c) }
+            if plausible(cs) { cands.push((t.0, t.1.clone())) }
+        }
+    }
+    let best_len: u64 = 999
+    let best_dist: u64 = 999
+    let have = false
+    let best_str = ""
+    for c in cands {
+        let len = c.1.len()
+        let rank_len: u64 = if len == 6 { 0 } else { 1 }
+        let dist: u64 = if c.0 > hint_at { c.0 - hint_at } else { hint_at - c.0 }
+        if !have || rank_len < best_len || (rank_len == best_len && dist < best_dist) {
+            best_len = rank_len
+            best_dist = dist
+            have = true
+            best_str = c.1.clone()
+        }
+    }
+    if have { .Some(best_str) } else { .None }
+}
+
+fn all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for c in s.chars() { if !is_digit(c) { return false } }
+    true
+}

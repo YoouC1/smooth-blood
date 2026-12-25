@@ -1,0 +1,250 @@
+/// Colours: the accent taken from the wallpaper and the palettes built from it.
+/// Port of `crates/shapes/src/color.rs` (MIT/Apache-2.0 upstream).
+namespace shapes.color
+
+@derive(Copy, std.Eq)
+pub struct Color {
+    pub r: f64,
+    pub g: f64,
+    pub b: f64,
+    pub a: f64,
+}
+
+pub fn rgb(hex: u32) -> Color {
+    Color {
+        r: ((hex >> 16) & 255).to_f64() / 255.0,
+        g: ((hex >> 8) & 255).to_f64() / 255.0,
+        b: (hex & 255).to_f64() / 255.0,
+        a: 1.0,
+    }
+}
+
+pub const WHITE: Color = Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+pub const BLACK: Color = Color { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+
+pub fn Color.alpha(c: Color, a: f64) -> Color {
+    Color { a, ..c }
+}
+
+pub fn Color.mix(c: Color, o: Color, t: f64) -> Color {
+    Color {
+        r: c.r + (o.r - c.r) * t,
+        g: c.g + (o.g - c.g) * t,
+        b: c.b + (o.b - c.b) * t,
+        a: c.a + (o.a - c.a) * t,
+    }
+}
+
+fn linearize(v: f64) -> f64 {
+    if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+pub fn Color.luminance(c: Color) -> f64 {
+    0.2126 * linearize(c.r) + 0.7152 * linearize(c.g) + 0.0722 * linearize(c.b)
+}
+
+pub fn Color.contrast(c: Color, o: Color) -> f64 {
+    let a = c.luminance()
+    let b = o.luminance()
+    (std.f64.max(a, b) + 0.05) / (std.f64.min(a, b) + 0.05)
+}
+
+pub fn Color.hsl(c: Color) -> (f64, f64, f64) {
+    let mx = std.f64.max(c.r, std.f64.max(c.g, c.b))
+    let mn = std.f64.min(c.r, std.f64.min(c.g, c.b))
+    let l = (mx + mn) / 2.0
+    let d = mx - mn
+    if d < 1e-5 { return (0.0, 0.0, l) }
+    let s = d / std.f64.max(1.0 - std.f64.abs(2.0 * l - 1.0), 1e-5)
+    let h = if mx == c.r {
+        std.f64.rem_euclid((c.g - c.b) / d, 6.0)
+    } else if mx == c.g {
+        (c.b - c.r) / d + 2.0
+    } else {
+        (c.r - c.g) / d + 4.0
+    }
+    (h * 60.0, std.f64.min(s, 1.0), l)
+}
+
+pub fn Color.from_hsl(h: f64, s: f64, l: f64) -> Color {
+    let c = (1.0 - std.f64.abs(2.0 * l - 1.0)) * s
+    let hp = std.f64.rem_euclid(h, 360.0) / 60.0
+    let x = c * (1.0 - std.f64.abs(std.f64.rem_euclid(hp, 2.0) - 1.0))
+    let k = hp.to_u64()
+    let (r, g, b): (f64, f64, f64) = if k == 0 {
+        (c, x, 0.0)
+    } else if k == 1 {
+        (x, c, 0.0)
+    } else if k == 2 {
+        (0.0, c, x)
+    } else if k == 3 {
+        (0.0, x, c)
+    } else if k == 4 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    }
+    let m = l - c / 2.0
+    Color { r: r + m, g: g + m, b: b + m, a: 1.0 }
+}
+
+pub fn Color.hex(c: Color) -> str {
+    let DIGITS: [u8; 16] = b"0123456789abcdef"
+    let out = "#"
+    let parts: [f64; 3] = [c.r, c.g, c.b]
+    for v in parts {
+        let q = (std.f64.clamp(v, 0.0, 1.0) * 255.0).round().to_u64() & 255
+        out.push_scalar(DIGITS[q >> 4].to_u32())
+        out.push_scalar(DIGITS[q & 15].to_u32())
+    }
+    out
+}
+
+pub fn Color.parse(s: str) -> Option<Color> {
+    let t = s.trim()
+    let h = if t.starts_with("#") { t[1..t.len()].clone() } else { t.clone() }
+    if h.len() != 6 { return .None }
+    let v = std.num.parse_u64_radix(h, 16) ?? 0xFFFFFFFFFFFFFFFF
+    if v > 0xFFFFFF { return .None }
+    .Some(rgb(v.to_u32()))
+}
+
+/// Same hue, in the range where it works as an accent on dark and light glass.
+pub fn vivid(c: Color) -> Color {
+    let (h, s, l) = c.hsl()
+    let out = Color.from_hsl(h, std.f64.clamp(s, 0.55, 0.85), std.f64.clamp(l, 0.58, 0.68))
+    for _ in 0..8 {
+        if out.contrast(rgb(0x131318)) >= 5.0 { break }
+        out = out.mix(WHITE, 0.08)
+    }
+    out
+}
+
+/// The hue covering the most of an image, weighted towards colours that read as colours.
+/// `rgba` is a row of RGBA quadruples. `None` for a grey image.
+pub fn accent(rgba: [u8]) -> Option<Color> {
+    let w: [f64; 36] = [0.0; 36]
+    let sr: [f64; 36] = [0.0; 36]
+    let sg: [f64; 36] = [0.0; 36]
+    let sb: [f64; 36] = [0.0; 36]
+    let n: f64 = 0.0
+    let count = rgba.len() / 4
+    for i in 0..count {
+        let a = rgba[i * 4 + 3]
+        if a <= 128 { continue }
+        let c = Color { r: rgba[i * 4].to_f64() / 255.0, g: rgba[i * 4 + 1].to_f64() / 255.0, b: rgba[i * 4 + 2].to_f64() / 255.0, a: 1.0 }
+        let (h, s, l) = c.hsl()
+        n += 1.0
+        let k = s * std.f64.pow(1.0 - std.f64.abs(2.0 * l - 1.0), 0.7)
+        if k < 0.06 { continue }
+        let b = (h / 10.0).to_u64() % 36
+        w[b] += k
+        sr[b] += c.r * k
+        sg[b] += c.g * k
+        sb[b] += c.b * k
+    }
+    if n == 0.0 { return .None }
+    let best = 0
+    let best_v = -1.0
+    for i in 0..36 {
+        let next = (i + 1) % 36
+        let prev = (i + 35) % 36
+        let s = w[i] + 0.6 * (w[next] + w[prev])
+        if s > best_v {
+            best_v = s
+            best = i
+        }
+    }
+    if w[best] < n * 0.004 || w[best] == 0.0 { return .None }
+    let c = Color { r: sr[best] / w[best], g: sg[best] / w[best], b: sb[best] / w[best], a: 1.0 }
+    .Some(vivid(c))
+}
+
+@derive(Copy, std.Eq)
+pub struct Palette {
+    pub dark: bool,
+    pub text: Color,
+    pub dim: Color,
+    pub faint: Color,
+    pub card: Color,
+    /// Buttons and the empty part of sliders, rings and switches.
+    pub track: Color,
+    /// What fields and pickers sit in, and what lies on top there: the chosen item.
+    pub well: Color,
+    pub raised: Color,
+    /// Under the pointer.
+    pub glow: Color,
+    pub line: Color,
+    pub accent: Color,
+    pub on_accent: Color,
+    /// Glass tint, top and bottom.
+    pub tint: Color,
+    pub tint2: Color,
+    /// The opaque fallback when Windows' transparency effects are off.
+    pub solid: Color,
+    pub rim: Color,
+    pub good: Color,
+    pub warn: Color,
+    pub bad: Color,
+}
+
+pub fn Palette.new(dark: bool, accent: Color, strength_in: f64) -> Palette {
+    let (h, _, _) = accent.hsl()
+    let strength = std.f64.clamp(strength_in, 0.3, 0.95)
+    let on_accent = if accent.contrast(rgb(0x101014)) >= accent.contrast(WHITE) { rgb(0x101014) } else { WHITE }
+    if dark {
+        let base = Color.from_hsl(h, 0.16, 0.075)
+        let deep = Color.from_hsl(h, 0.20, 0.055)
+        Palette {
+            dark,
+            text: rgb(0xf6f6f8),
+            dim: WHITE.alpha(0.66),
+            faint: WHITE.alpha(0.42),
+            card: WHITE.alpha(0.065),
+            track: WHITE.alpha(0.12),
+            well: WHITE.alpha(0.065),
+            raised: WHITE.alpha(0.17),
+            glow: WHITE.alpha(0.065),
+            line: WHITE.alpha(0.09),
+            accent,
+            on_accent,
+            tint: base.alpha(strength),
+            tint2: deep.alpha(std.f64.min(strength + 0.08, 0.97)),
+            solid: Color.from_hsl(h, 0.10, 0.09),
+            rim: WHITE.alpha(0.16),
+            good: rgb(0x4ade80),
+            warn: rgb(0xfbbf24),
+            bad: rgb(0xf87171),
+        }
+    } else {
+        // White glass needs more body than black, or a dark wallpaper makes it look dirty.
+        let strength = 1.0 - (1.0 - strength) * 0.62
+        let base = Color.from_hsl(h, 0.30, 0.97)
+        let acc = accent
+        for _ in 0..16 {
+            if acc.contrast(WHITE) >= 4.5 { break }
+            acc = acc.mix(BLACK, 0.06)
+        }
+        Palette {
+            dark,
+            text: rgb(0x16161a),
+            dim: BLACK.alpha(0.62),
+            faint: BLACK.alpha(0.44),
+            card: WHITE.alpha(0.46),
+            track: BLACK.alpha(0.08),
+            well: BLACK.alpha(0.055),
+            raised: WHITE.alpha(0.88),
+            glow: BLACK.alpha(0.045),
+            line: BLACK.alpha(0.08),
+            accent: acc,
+            on_accent: WHITE,
+            tint: base.alpha(strength),
+            tint2: base.mix(Color.from_hsl(h, 0.35, 0.9), 0.6).alpha(std.f64.min(strength + 0.06, 0.97)),
+            solid: Color.from_hsl(h, 0.16, 0.95),
+            rim: WHITE.alpha(0.7),
+            good: rgb(0x16a34a),
+            warn: rgb(0xb45309),
+            bad: rgb(0xdc2626),
+        }
+    }
+}

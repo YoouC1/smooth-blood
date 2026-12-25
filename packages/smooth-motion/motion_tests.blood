@@ -1,0 +1,56 @@
+
+
+test "arrives and overshoots as configured" {
+    let s = motion.Spring.new(15.0, 0.7)
+    let peak: f64 = 0.0
+    for i in 0..2000 {
+        let x = s.sample(0.0, 0.0, 1.0, i.to_f64() / 1000.0).0
+        if x > peak { peak = x }
+    }
+    assert std.f64.abs(peak - 1.0 - s.overshoot()) < 1e-3
+    assert std.f64.abs(s.sample(0.0, 0.0, 1.0, 3.0).0 - 1.0) < 1e-4
+}
+
+test "velocity is the derivative" {
+    let zetas: [f64; 4] = [0.5, 0.8, 1.0, 1.6]
+    let times: [f64; 3] = [0.05, 0.2, 0.5]
+    for z in zetas {
+        let s = motion.Spring.new(12.0, z)
+        let h = 1e-3
+        for t in times {
+            let d = (s.sample(3.0, -4.0, 8.0, t + h).0 - s.sample(3.0, -4.0, 8.0, t - h).0) / (2.0 * h)
+            assert std.f64.abs(d - s.sample(3.0, -4.0, 8.0, t).1) < 0.05
+        }
+    }
+}
+
+test "interrupting does not jump" {
+    let a = motion.Animated.new(0.0)
+    a.go(0.0, 100.0, .Some(motion.Spring.new(15.0, 0.75)))
+    let (x, v) = a.at(0.09)
+    a.go(0.09, 20.0, .Some(motion.Spring.new(19.0, 1.0)))
+    let (x2, v2) = a.at(0.09)
+    assert std.f64.abs(x - x2) < 1e-3 && std.f64.abs(v - v2) < 1e-2 && v > 0.0
+}
+
+test "reduced motion is instant" {
+    let m = motion.Motion.new(.Springy, .Normal, true)
+    assert m.panel().is_none() && m.content_in() == 0.0
+    let a = motion.Animated.new(0.0)
+    a.go(0.0, 5.0, m.panel())
+    assert a.value(0.0) == 5.0
+}
+
+test "the wave starts at the pointer" {
+    let m = motion.Motion.new(.Springy, .Normal, false)
+    assert m.wave(0.0) == 0.0 && m.wave(-5.0) == 0.0
+    assert m.wave(100.0) < m.wave(300.0) && m.wave(1e6) <= 0.121
+    assert m.emerge(1.0).unwrap_or(motion.Spring.new(1.0, 1.0)).overshoot() > m.emerge(0.0).unwrap_or(motion.Spring.new(1.0, 1.0)).overshoot()
+}
+
+test "calm never overshoots" {
+    let m = motion.Motion.new(.Calm, .Normal, false)
+    assert m.panel().unwrap_or(motion.Spring.new(1.0, 1.0)).overshoot() == 0.0
+    assert m.emerge(1.0).unwrap_or(motion.Spring.new(1.0, 1.0)).overshoot() == 0.0
+    assert m.hop() == 0.0
+}
