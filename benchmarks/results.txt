@@ -1,0 +1,48 @@
+smooth-blood benchmark run
+date: 2026-12-25 13:37:34 UTC
+host: Linux-6.12.115+-x86_64-with-glibc2.41 / x86_64
+cpus: 8
+blood: blood 0.0.21 (#ecd70744, store vintage #84dcf744)
+
+build smooth-cli (release): 11 ms -> 620952 bytes
+build smooth-bench (release): 13 ms -> 782792 bytes
+
+process runs (10 each): median [min] ms
+  smooth --version     0.73 [  0.54]
+  smooth --help        0.57 [  0.52]
+  --render bar                36.60 [ 36.03]
+  --render home              195.38 [192.17]
+  --render month             191.73 [188.12]
+  --render start             115.83 [113.90]
+  --render search            116.27 [114.61]
+  --render clips              99.96 [ 98.59]
+  --render quick              43.05 [ 42.64]
+  --render update             57.30 [ 56.66]
+  --render switcher           88.27 [ 87.19]
+  --render settings-general  117.76 [115.01]
+  --render widget-ai          21.87 [ 21.42]
+  --render weather            42.24 [ 41.79]
+  --render pill-music         23.35 [ 23.03]
+  --render welcome0           40.85 [ 40.37]
+  --render home scale=2 pl  438.31 [431.15]
+  --render home light      194.63 [191.22]
+  --render layers (3 views)  486.13 [480.97]
+
+peak RSS of one --render home: 17992 KiB
+
+micro-benchmarks (smooth-bench, loop = 10000):
+  calc.eval: 60000 expressions in 19.388679 ms (3094.6k/s)
+  quickadd.parse+duration: 80000 calls in 31.215974 ms (2562.8k/s)
+  search.score: 160000 scorings in 59.728702 ms (2678.8k/s)
+  ics.events: 1000 calendars in 3.519513 ms (284.1k/s)
+  config.parse: 10000 configs in 24.519428 ms (407.8k/s)
+  scene.full 1440x180: 100 frames in 1131.782197 ms (0.1k/s)
+
+output sizes:
+  PNG sizes: bar.png=1037123, clips.png=2189753, home.png=3937188, home_2x.png=15746908, home_light.png=3937188, month.png=3937188, pill-music.png=648293, quick.png=941498, ...
+  binary: bin/smooth=620952 bytes
+
+determinism: same command twice
+  sha256(home.png) #1 a9d42c002d16c67caa3be7e13c9b15aacb0225b6d3fe1ff335d964bb63a51c5c
+  sha256(home.png) #2 a9d42c002d16c67caa3be7e13c9b15aacb0225b6d3fe1ff335d964bb63a51c5c
+  identical: True
