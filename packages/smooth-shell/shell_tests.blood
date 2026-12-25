@@ -1,0 +1,133 @@
+namespace shell_tests
+
+fn names() -> [str; 62] {
+    ["bar", "home", "month", "notes", "start", "search", "clips", "clips-pictures", "clips-search", "clips-empty",
+     "quick", "wifi", "bluetooth", "sound", "power", "switcher", "update", "updating", "updated", "stuck",
+     "welcome0", "welcome1", "welcome2", "tip", "menu", "menu-start", "menu-uninstall", "shot", "pill-shot",
+     "about", "newer", "windows", "carried", "code", "weather", "settings-general", "settings-look", "settings-bar",
+     "settings-home", "settings-search", "settings-alerts", "settings-keys", "settings-ai", "settings-feeds",
+     "settings-privacy", "settings-about", "widget-memory", "widget-cpu", "widget-disk", "widget-network",
+     "widget-ai", "widget-github", "widget-screen-time", "widget-wallpaper", "pill-music", "pill-toast",
+     "pill-agent", "pill-agents", "pill-code", "pill-volume", "pill-timer", "pill-next"]
+}
+
+test "every documented view builds with content" {
+    let o = smooth.shell.views.Opts.none()
+    for n in names() {
+        match smooth.shell.views.build(o, n) {
+            .Some(sc) => {
+                assert sc.draws.len() > 2
+                assert sc.w > 100 && sc.h > 50
+            }
+            .None => assert false
+        }
+    }
+}
+
+test "unknown views and bad pages are refused" {
+    let o = smooth.shell.views.Opts.none()
+    assert smooth.shell.views.build(o, "nope").is_none()
+    assert smooth.shell.views.build(o, "settings-nope").is_none()
+    assert smooth.shell.views.build(o, "widget-nope").is_none()
+    assert smooth.shell.views.build(o, "pill-nope").is_none()
+    // `view:value` carries data into the scene.
+    assert smooth.shell.views.build(o, "pill-volume:0.4").is_some()
+    assert smooth.shell.views.build(o, "search:timer 10").is_some()
+}
+
+test "light, polish and accent change the picture" {
+    let dark = smooth.shell.views.Opts.none()
+    let o = smooth.shell.views.Opts { light: true, polish: true, scale: 2.0, accent: shapes.color.Color.parse("#e0524a") }
+    let a = smooth.shell.scene.full(smooth.shell.views.bar(dark, "music"))
+    let b = smooth.shell.scene.full(smooth.shell.views.bar(o, "music"))
+    assert render.png.sha256_hex(a.px.view_of()) != render.png.sha256_hex(b.px.view_of())
+    let cv = smooth.shell.scene.full(smooth.shell.views.bar(dark, "music"))
+    let big = smooth.shell.scene.scaled(cv, 2.0)
+    assert big.w == 2880 && big.h == 360
+}
+
+test "saving a png and a layer pair works" {
+    provide { std.sys.MemFs } {
+        let dir = "/tmp/smooth-blood-shell-test"
+        let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+        let o = smooth.shell.views.Opts.none()
+        let sc = match smooth.shell.views.build(o, "bar") {
+            .Some(x) => x,
+            .None => return,
+        }
+        let png = std.path.join(dir, "bar.png")
+        assert smooth.shell.render.save_png(sc.clone(), png.clone(), 1.0)
+        let bytes = try { std.sys.Fs.read(png.clone())? } catch { std.sys.IoError { .. } => Vec.new() }
+        assert bytes.len() > 100 && bytes[0] == 137 && bytes[1] == 80
+        let sub = std.path.join(dir, "layers")
+        assert smooth.shell.render.save_layers(sc.clone(), sub.clone(), 1.0)
+        assert smooth.shell.render.save_manifest(sub.clone(), smooth.shell.render.manifest("bar", sc.clone(), 1.0))
+        let text = smooth.store.read(std.path.join(sub.clone(), "layers.json")) ?? ""
+        assert text.len() > 20
+        let glass = try { std.sys.Fs.read(std.path.join(sub.clone(), "glass.png"))? } catch { std.sys.IoError { .. } => Vec.new() }
+        assert glass.len() > 100 && glass[0] == 137
+    }
+}
+
+test "side shows the bar, the pill, a panel or nothing" {
+    let here = smooth.shell.side.Scene.default()
+    assert smooth.shell.side.Side.of(here) == .Here
+    let gone = smooth.shell.side.Scene { away: true, revealed: false, used: false, middle: false, news: false }
+    assert smooth.shell.side.Side.of(gone) == .Gone
+    let panel = smooth.shell.side.Scene { away: true, revealed: false, used: false, middle: true, news: false }
+    assert smooth.shell.side.Side.of(panel) == .Panel
+    let pill = smooth.shell.side.Scene { away: true, revealed: false, used: false, middle: true, news: true }
+    assert smooth.shell.side.Side.of(pill) == .Pill
+    let shown = smooth.shell.side.Scene { away: true, revealed: true, used: false, middle: false, news: false }
+    assert smooth.shell.side.Side.of(shown) == .Here
+    let used = smooth.shell.side.Scene { away: true, revealed: false, used: true, middle: false, news: false }
+    assert smooth.shell.side.Side.of(used) == .Here
+    assert smooth.shell.side.Side.shows(.Here, false)
+    assert smooth.shell.side.Side.shows(.Pill, true) && !smooth.shell.side.Side.shows(.Pill, false)
+    assert !smooth.shell.side.Side.shows(.Panel, true) && !smooth.shell.side.Side.shows(.Gone, true)
+}
+
+test "pill priority: volume, shot, toast, code, timer, media, next, agents" {
+    let p = smooth.shell.side.PillInput.none(1000)
+    assert smooth.shell.side.PillInput.pill(p) == .Idle
+    let toast = smooth.shell.side.PillInput { now: 1000, volume_until: 0, shot_until: 0, toast_until: 1010, code_until: 0, timer_running: false, track_playing: false, track_present: false, next_event: .None, agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(toast) == .Toast
+    let vol = smooth.shell.side.PillInput { now: 1000, volume_until: 1010, shot_until: 0, toast_until: 1010, code_until: 0, timer_running: false, track_playing: false, track_present: false, next_event: .None, agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(vol) == .Volume
+    let shot = smooth.shell.side.PillInput { now: 1000, volume_until: 0, shot_until: 1020, toast_until: 1010, code_until: 0, timer_running: false, track_playing: false, track_present: false, next_event: .None, agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(shot) == .Shot
+    let code = smooth.shell.side.PillInput { now: 1000, volume_until: 0, shot_until: 0, toast_until: 0, code_until: 1010, timer_running: false, track_playing: false, track_present: false, next_event: .None, agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(code) == .Code
+    let timer = smooth.shell.side.PillInput { now: 1000, volume_until: 0, shot_until: 0, toast_until: 0, code_until: 0, timer_running: true, track_playing: false, track_present: false, next_event: .None, agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(timer) == .Timer
+    let media = smooth.shell.side.PillInput { now: 1000, volume_until: 0, shot_until: 0, toast_until: 0, code_until: 0, timer_running: false, track_playing: true, track_present: true, next_event: .None, agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(media) == .Media
+    let next = smooth.shell.side.PillInput { now: 1000, volume_until: 0, shot_until: 0, toast_until: 0, code_until: 0, timer_running: false, track_playing: false, track_present: false, next_event: .Some(1000), agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(next) == .Next { index: 0 }
+    let agents = smooth.shell.side.PillInput { now: 1000, volume_until: 0, shot_until: 0, toast_until: 0, code_until: 0, timer_running: false, track_playing: false, track_present: false, next_event: .None, agents_busy: true }
+    assert smooth.shell.side.PillInput.pill(agents) == .Agents
+    // A toast that ran out gives way to a running timer.
+    let late = smooth.shell.side.PillInput { now: 2000, volume_until: 0, shot_until: 0, toast_until: 1010, code_until: 0, timer_running: true, track_playing: false, track_present: false, next_event: .None, agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(late) == .Timer
+    // An event that already passed still shows briefly, then stops.
+    let moved = smooth.shell.side.PillInput { now: 1000, volume_until: 0, shot_until: 0, toast_until: 0, code_until: 0, timer_running: false, track_playing: false, track_present: false, next_event: .Some(500), agents_busy: false }
+    assert smooth.shell.side.PillInput.pill(moved) == .Idle
+}
+
+test "search puts sums, timers, shortcuts, urls, apps and the web in order" {
+    let apps: Vec<str> = ["Calculator", "Notes", "Notepad++", "Edge", "Paint"]
+    assert smooth.shell.search.results("", apps, false).len() == 0
+    let sum = smooth.shell.search.results("2+2", apps, false)
+    assert sum.len() > 0 && sum[0].kind == 1 && sum[0].title == "4" && sum[0].sub == "2+2"
+    let timer = smooth.shell.search.results("timer 10", apps, false)
+    assert timer.len() > 0 && timer[0].kind == 2 && timer[0].title == "Timer 10m" && timer[0].sub == "Command"
+    let url = smooth.shell.search.results("https://example.com/a", apps, false)
+    assert url.len() > 0 && url[0].kind == 5 && url[0].title == "https://example.com/a"
+    let no = smooth.shell.search.results("no", apps, false)
+    assert no.len() >= 3
+    assert no[0].kind == 0 && no[0].title == "Notes"
+    assert no[1].kind == 0 && no[1].title == "Notepad++"
+    let last = no[no.len() - 1]
+    assert last.kind == 4 && last.sub == "Search with Google"
+    assert smooth.shell.search.engine_url(.DuckDuckGo, "a b") == "https://duckduckgo.com/?q=a%20b"
+}

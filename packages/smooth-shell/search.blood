@@ -1,0 +1,82 @@
+/// What typing in Start finds: sums, timer commands, shortcuts, addresses, apps and the web.
+/// A simplified port of `crates/shell/src/search.rs` (no Windows shell, no settings pages).
+namespace smooth.shell.search
+
+@derive(std.Eq)
+pub struct Row {
+    pub title: str,
+    pub sub: str,
+    /// 0 app, 1 result, 2 command, 3 shortcut, 4 web, 5 address
+    pub kind: u8,
+}
+
+pub fn results(query: str, apps: Vec<str>, polish: bool) -> Vec<Row> {
+    let out: Vec<Row> = Vec.new()
+    let q = query.trim()
+    if q.is_empty() { return out }
+    if smooth.calc.eval(q) is .Some(v) {
+        out.push(Row { title: smooth.calc.show(v), sub: q.clone(), kind: 1 })
+    }
+    let words = smooth.quickadd.split_ws(q.clone())
+    if words.len() > 1 {
+        let head = words[0].lower()
+        if head == "timer" || head == "minutnik" {
+            let rest = rest_words(words)
+            if smooth.quickadd.duration(rest) is .Some(secs) {
+                let t = smooth.i18n.tr(polish, "Timer")
+                t.push(" ")
+                t.push(smooth.date.exact(secs))
+                out.push(Row { title: t, sub: smooth.i18n.tr(polish, "Command"), kind: 2 })
+            }
+        }
+    }
+    if smooth.search.shortcut(q) is .Some(sc) {
+        let title = sc.0.clone()
+        title.push(": ")
+        title.push(rest_words(smooth.quickadd.split_ws(q.clone())))
+        out.push(Row { title, sub: smooth.i18n.tr(polish, "Web"), kind: 3 })
+    }
+    if smooth.search.as_url(q) is .Some(_) {
+        out.push(Row { title: q.clone(), sub: smooth.i18n.tr(polish, "Open in the browser"), kind: 5 })
+    }
+    // Apps by score, best first; ties keep the original order.
+    let scored: Vec<(i64, u64)> = Vec.new()
+    for i in 0..apps.len() {
+        if smooth.search.score(q, apps[i].clone()) is .Some(s) { scored.push((s, i)) }
+    }
+    let j: u64 = 1
+    while j < scored.len() {
+        let cur = scored[j]
+        let k = j
+        while k > 0 {
+            if scored[k - 1].0 >= cur.0 { break }
+            scored[k] = scored[k - 1]
+            k -= 1
+        }
+        scored[k] = cur
+        j += 1
+    }
+    let lim: u64 = std.num.min(6, scored.len())
+    for i in 0..lim {
+        out.push(Row { title: apps[scored[i].1].clone(), sub: smooth.i18n.tr(polish, "App"), kind: 0 })
+    }
+    let engine = smooth.config.Engine.Google
+    let sub = smooth.i18n.tr(polish, "Search with")
+    sub.push(" ")
+    sub.push(smooth.config.Engine.name(engine))
+    out.push(Row { title: q.clone(), sub, kind: 4 })
+    out
+}
+
+fn rest_words(words: Vec<str>) -> str {
+    let out = ""
+    for i in 1..words.len() {
+        if i > 1 { out.push(" ") }
+        out.push(words[i].clone())
+    }
+    out
+}
+
+pub fn engine_url(engine: smooth.config.Engine, q: str) -> str {
+    smooth.config.Engine.url(engine, q)
+}

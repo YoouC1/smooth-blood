@@ -196,7 +196,7 @@ fn repeat(r: Raw, start: i64, len: i64, all_day: bool, lo: i64, hi: i64, to_loca
     let k_i: i64 = 0
     while k_i < 73000 {
         let k = k_i * step
-        let (keep_going, nl) = run_rule(r.clone(), freq.clone(), by.clone(), d0, tod, start, until, lo, hi, len, all_day, k, moved.clone(), mut out, mut left)
+        let (keep_going, nl) = run_rule(r, freq, by, d0, tod, start, until, lo, hi, len, all_day, k, moved, mut out, mut left)
         left = nl
         if !keep_going { break }
         k_i += 1
@@ -227,7 +227,7 @@ fn run_rule(r: Raw, freq: str, by: Vec<(i64, i64)>, d0: smooth.date.Date, tod: i
         days.sort()
         let ok = true
         for w in days {
-            let (c, nl) = emit_simple(r.clone(), mon.add(w), tod, start, until, lo, hi, len, all_day, moved.clone(), mut out, mut left)
+            let (c, nl) = emit_simple(r, mon.add(w), tod, start, until, lo, hi, len, all_day, moved, mut out, mut left)
             left = nl
             if !c { ok = false; break }
         }
@@ -255,7 +255,7 @@ fn run_rule(r: Raw, freq: str, by: Vec<(i64, i64)>, d0: smooth.date.Date, tod: i
                 last + 7 * (n + 1)
             }
             if day >= 0 && day < mlen {
-                let (c, nl) = emit_simple(r.clone(), first.add(day), tod, start, until, lo, hi, len, all_day, moved.clone(), mut out, mut left)
+                let (c, nl) = emit_simple(r, first.add(day), tod, start, until, lo, hi, len, all_day, moved, mut out, mut left)
                 left = nl
                 if !c { ok = false; break }
             }

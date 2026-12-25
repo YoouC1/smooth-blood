@@ -169,6 +169,7 @@ pub struct Bar {
     pub start_pins: Option<Vec<str>>,
 }
 
+@derive(Copy)
 pub struct Home {
     pub media: bool,
     pub timer: bool,
@@ -191,6 +192,7 @@ pub struct WeatherCfg {
     pub units: Units,
 }
 
+@derive(Copy)
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
@@ -497,7 +499,7 @@ fn parse_ai(t: toml.Value, mut a: Ai) {
 
 /// One bad value must not throw away the whole file, so each section is read on its own.
 pub fn Config.parse(text: str) -> Config {
-    let root = toml.parse(text) catch { _ => return Config.default() }
+    let root = toml.parse(text) catch { toml.Error { .. } => return Config.default() }
     let c = Config.default()
     if section(root, "general") is .Some(t) { parse_general(t, mut c.general) }
     if section(root, "look") is .Some(t) { parse_look(t, mut c.look) }
@@ -525,10 +527,10 @@ pub fn Config.repair(mut c: Config) {
     c.bar.order = kept
     if !c.bar.order.contains(.Pill) {
         let at = std.num.min(c.bar.order.len() / 2, c.bar.order.len())
-        try { c.bar.order.insert(at, .Pill)? } catch { _ => () }
+        let _ = try { c.bar.order.insert(at, .Pill)?; true } catch { std.NotFound { .. } => false }
     }
     if !c.bar.order.contains(.Status) {
-        try { c.bar.order.insert(0, .Status)? } catch { _ => () }
+        let _ = try { c.bar.order.insert(0, .Status)?; true } catch { std.NotFound { .. } => false }
     }
     if !c.bar.order.contains(.Apps) {
         c.bar.order.push(.Apps)
@@ -697,10 +699,10 @@ pub fn Config.to_toml(c: Config) -> str {
 
 pub fn Config.load(path: str) -> Config needs { std.sys.Fs } {
     let .Some(t) = smooth.store.read(path) else { return Config.default() }
-    let ok = try { toml.parse(t.clone())?; true } catch { _ => false }
+    let ok = try { toml.parse(t.clone())?; true } catch { toml.Error { .. } => false }
     if !ok {
         // A slip made by hand would otherwise be lost for good with the next change.
-        let _ = std.sys.Fs.copy_file(path, broken_path(path)) catch { _ => 0 }
+        let _ = std.sys.Fs.copy_file(path, broken_path(path)) catch { std.sys.IoError { .. } => 0u64 }
     }
     Config.parse(t)
 }

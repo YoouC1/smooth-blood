@@ -108,6 +108,6 @@ fn decode(s: str) -> str {
         bytes.push(s.byte(i))
         i += 1
     }
-    std.text.from_utf8(bytes) catch { _ => s.clone() }
+    std.text.from_utf8(bytes) catch { std.Malformed { .. } => s.clone() }
 }
 

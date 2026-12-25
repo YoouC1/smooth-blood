@@ -40,7 +40,7 @@ pub fn Version.parse(s_in: str) -> Option<Version> {
         let p = parts[i]
         if p.len() == 0 { return .None }
         for c in p.chars() { if c < 48 || c > 57 { return .None } }
-        let v = std.num.parse_u64(p.clone()) catch { _ => return .None }
+        let v = std.num.parse_u64(p.clone()) catch { std.Malformed { .. } => return .None, std.Overflow { .. } => return .None }
         if v > 4294967295 { return .None }
         nums[i] = v.to_u32()
     }
@@ -116,8 +116,8 @@ pub fn read(json: str) -> Option<Release> {
 
 fn field_text(v: smooth.jdom.J, key: str) -> str {
     match v.get(key) {
-        .Some(x) => x.as_str() ?? "".clone(),
-        .None => "".clone(),
+        .Some(x) => x.as_str() ?? "",
+        .None => "",
     }
 }
 

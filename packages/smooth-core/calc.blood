@@ -21,7 +21,7 @@ pub fn eval(src: str) -> Option<f64> {
     let bare = try {
         let _ = std.num.parse_f64(s)?
         true
-    } catch { _ => false }
+    } catch { std.Malformed { .. } => false }
     if bare { return .None }
     let chars: Vec<std.text.Char> = Vec.new()
     for c in s.chars() {
@@ -166,7 +166,7 @@ pub fn Parser.atom(mut p: Parser) -> Option<f64> {
     if p.i > s {
         let num = ""
         for k in s..p.i { num.push_scalar(p.c[k]) }
-        let r = std.num.parse_f64(num) catch { _ => return .None }
+        let r = std.num.parse_f64(num) catch { std.Malformed { .. } => return .None }
         return .Some(r)
     }
     while p.peek() is .Some(c) && is_alpha(c) { p.i += 1 }

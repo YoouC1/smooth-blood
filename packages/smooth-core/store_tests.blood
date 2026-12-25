@@ -1,7 +1,7 @@
 namespace store_tests
 
 fn exists_in(p: str) -> bool needs { std.sys.Fs } {
-    try { std.sys.Fs.exists(p)? } catch { _ => false }
+    try { std.sys.Fs.exists(p)? } catch { std.sys.IoError { .. } => false }
 }
 
 test "kept timer goes on" {
@@ -32,7 +32,7 @@ test "screen time adds and sorts" {
 test "atomic files and broken json are kept" {
     provide { std.sys.MemFs } {
     let dir = "/tmp/smooth-blood-test-store"
-    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
     let p = std.path.join(dir, "todos.json")
     let todos: Vec<smooth.store.Todo> = Vec.new()
     todos.push(smooth.store.Todo { text: "x", done: true, day: smooth.date.Date.new(2026, 1, 2) })
@@ -48,7 +48,7 @@ test "atomic files and broken json are kept" {
     assert exists_in(std.path.join(dir, "bad.bad"))
     let text = std.path.join(dir, "text.txt")
     assert smooth.store.read(text.clone()).is_none()
-    let _ = try { std.sys.Fs.write(text.clone(), [0xEFu8, 0xBB, 0xBF, 0xC5, 0xBB])?; 0u64 } catch { _ => 0 }
+    let _ = try { std.sys.Fs.write(text.clone(), [0xEFu8, 0xBB, 0xBF, 0xC5, 0xBB])?; 0u64 } catch { std.sys.IoError { .. } => 0u64 }
     assert smooth.store.read(text) == .Some("Ż")
     }
 }
@@ -56,14 +56,14 @@ test "atomic files and broken json are kept" {
 test "utf16 and invalid utf8 reads" {
     provide { std.sys.MemFs } {
     let dir = "/tmp/smooth-blood-test-read"
-    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
     let p = std.path.join(dir, "u16.txt")
     let bytes: Vec<u8> = [0xFF, 0xFE, 0x7B, 0x01, 0x61, 0x00]
-    let _ = try { std.sys.Fs.write(p.clone(), bytes)?; 0u64 } catch { _ => 0 }
+    let _ = try { std.sys.Fs.write(p.clone(), bytes)?; 0u64 } catch { std.sys.IoError { .. } => 0u64 }
     assert smooth.store.read(p) == .Some("Ża")
     let q = std.path.join(dir, "bad.txt")
     let bad: Vec<u8> = [0x61, 0x20, 0x3D, 0x20, 0xAF]
-    let _ = try { std.sys.Fs.write(q.clone(), bad)?; 0u64 } catch { _ => 0 }
+    let _ = try { std.sys.Fs.write(q.clone(), bad)?; 0u64 } catch { std.sys.IoError { .. } => 0u64 }
     let got = smooth.store.read(q)
     assert got.is_some() && exists_in(std.path.join(dir, "bad.bad"))
     }
@@ -72,7 +72,7 @@ test "utf16 and invalid utf8 reads" {
 test "config saves, loads and keeps a broken file" {
     provide { std.sys.MemFs } {
     let dir = "/tmp/smooth-blood-test-cfg"
-    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () }
+    let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
     let p = std.path.join(dir, "config.toml")
     let c = smooth.config.Config.default()
     c.bar.labels = false
@@ -88,7 +88,7 @@ test "config saves, loads and keeps a broken file" {
 }
 
 fn row(id: str, status: str) -> smooth.agents.Row {
-    smooth.agents.Row { id: id.clone(), title: id.clone(), run: "1".clone(), status: status.clone(), ..smooth.agents.Row.default() }
+    smooth.agents.Row { id: id.clone(), title: id.clone(), run: "1", status: status.clone(), ..smooth.agents.Row.default() }
 }
 
 fn one_phase(r: smooth.agents.Row) -> smooth.agents.Phase {

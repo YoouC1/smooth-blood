@@ -27,7 +27,7 @@ priv struct TownsResp {
 /// Open-Meteo's geocoding answer: every town of that name, so the user can pick.
 pub fn towns(json: str) -> Vec<Town> {
     let out: Vec<Town> = Vec.new()
-    let resp = std.json.decode<TownsResp>(json) catch { _ => return out }
+    let resp = std.json.decode<TownsResp>(json) catch { std.json.Bad { .. } => return out }
     if resp.results is .Some(list) {
         for t in list {
             let .Some(lat) = t.latitude else { continue }
@@ -117,7 +117,7 @@ fn at_i(v: Vec<i64>, i: u64) -> i64 {
 }
 
 pub fn weather(json: str) -> Option<Weather> {
-    let raw = try { std.json.decode<WeatherRaw>(json)? } catch { _ => return .None }
+    let raw = try { std.json.decode<WeatherRaw>(json)? } catch { std.json.Bad { .. } => return .None }
     let .Some(c) = raw.current else { return .None }
     let .Some(now) = c.time else { return .None }
     let .Some(code) = c.weather_code else { return .None }
@@ -130,10 +130,10 @@ pub fn weather(json: str) -> Option<Weather> {
             let now_key = now[..std.num.min(13, now.len())].clone()
             for i in 0..ts.len() {
                 let t = ts[i]
-                if t.len() >= 13 && t[..13].clone() >= now_key.clone() {
-                    let hr = smooth.date.parse_i64_opt(t[11..13].clone()) ?? -1
+                if t.len() >= 13 && t[..13] >= now_key {
+                    let hr = smooth.date.parse_i64_opt(t[11..13]) ?? -1
                     if hr >= 0 {
-                        hours.push((hr.to_u8(), at_f(temp.clone(), i), sky(at_i(wc.clone(), i)), at_f(pp.clone(), i)))
+                        hours.push((hr.to_u8(), at_f(temp, i), sky(at_i(wc, i)), at_f(pp, i)))
                         if hours.len() >= 24 { break }
                     }
                 }
@@ -148,7 +148,7 @@ pub fn weather(json: str) -> Option<Weather> {
             let wc = d.weather_code ?? Vec.new()
             for i in 0..ts.len() {
                 if smooth.date.Date.parse(ts[i].clone()) is .Some(date) {
-                    days.push((date, at_f(lo.clone(), i), at_f(hi.clone(), i), sky(at_i(wc.clone(), i))))
+                    days.push((date, at_f(lo, i), at_f(hi, i), sky(at_i(wc, i))))
                 }
             }
         }
@@ -197,7 +197,7 @@ pub fn contributions(html: str) -> Vec<(smooth.date.Date, u8, u32)> {
             let toks = smooth.quickadd.split_ws(head)
             let n: u32 = if toks.len() > 0 {
                 let first = toks[0].replace(",", "")
-                let v = std.num.parse_u64(first) catch { _ => 0 }
+                let v = std.num.parse_u64(first) catch { std.Malformed { .. } => 0u64, std.Overflow { .. } => 0u64 }
                 v.to_u32()
             } else { 0 }
             ids.push((id, n))
@@ -214,7 +214,7 @@ pub fn contributions(html: str) -> Vec<(smooth.date.Date, u8, u32)> {
         let .Some(date_s) = html_attr(tag.clone(), "data-date") else { continue }
         let .Some(level_s) = html_attr(tag.clone(), "data-level") else { continue }
         let .Some(date) = smooth.date.Date.parse(date_s) else { continue }
-        let level = std.num.parse_u64(level_s) catch { _ => continue }
+        let level = std.num.parse_u64(level_s) catch { std.Malformed { .. } => continue, std.Overflow { .. } => continue }
         let n: u32 = 0
         if html_attr(tag, "id") is .Some(id) {
             for pair in ids.clone() {

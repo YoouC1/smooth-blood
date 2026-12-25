@@ -1,0 +1,95 @@
+/// A minimal deterministic PNG writer: RGBA, filter 0, stored deflate blocks.
+namespace render.png
+
+fn crc32(bytes: [u8]) -> u32 {
+    let crc: u32 = 0xFFFFFFFF
+    for b in bytes {
+        crc ^= b.to_u32()
+        for _ in 0..8 {
+            if crc & 1 != 0 { crc = (crc >> 1) ^ 0xEDB88320 } else { crc = crc >> 1 }
+        }
+    }
+    crc ^ 0xFFFFFFFF
+}
+
+fn adler32(bytes: [u8]) -> u32 {
+    let a: u32 = 1
+    let b: u32 = 0
+    for x in bytes {
+        a = (a + x.to_u32()) % 65521
+        b = (b + a) % 65521
+    }
+    (b << 16) | a
+}
+
+fn push_u32_be(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24) & 255).to_u8())
+    out.push(((v >> 16) & 255).to_u8())
+    out.push(((v >> 8) & 255).to_u8())
+    out.push((v & 255).to_u8())
+}
+
+fn chunk(mut out: Vec<u8>, kind: [u8; 4], data: Vec<u8>) {
+    push_u32_be(mut out, data.len().to_u32())
+    for b in kind { out.push(b) }
+    for b in data { out.push(b) }
+    let crc_in: Vec<u8> = Vec.new()
+    for b in kind { crc_in.push(b) }
+    for b in data { crc_in.push(b) }
+    push_u32_be(mut out, crc32(crc_in))
+}
+
+/// Encode RGBA pixels (`w * h * 4` bytes) as a PNG file.
+pub fn encode(w: u32, h: u32, rgba: [u8]) -> Vec<u8> {
+    let raw: Vec<u8> = Vec.new()
+    for y in 0..h {
+        raw.push(0)
+        let row = y.to_u64() * w.to_u64() * 4
+        for x in 0..(w.to_u64() * 4) { raw.push(rgba[row + x]) }
+    }
+    // zlib stream with stored blocks.
+    let z: Vec<u8> = Vec.new()
+    z.push(0x78)
+    z.push(0x01)
+    let at: u64 = 0
+    while at < raw.len() {
+        let len = std.num.min(65535, raw.len() - at)
+        let last = if at + len >= raw.len() { 1u8 } else { 0u8 }
+        z.push(last)
+        z.push((len & 255).to_u8())
+        z.push(((len >> 8) & 255).to_u8())
+        let nl = 65535 - len
+        z.push((nl & 255).to_u8())
+        z.push(((nl >> 8) & 255).to_u8())
+        for i in at..(at + len) { z.push(raw[i]) }
+        at += len
+    }
+    push_u32_be(mut z, adler32(raw.view_of()))
+    let out: Vec<u8> = Vec.new()
+    let sig: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10]
+    for b in sig { out.push(b) }
+    let ihdr: Vec<u8> = Vec.new()
+    push_u32_be(mut ihdr, w)
+    push_u32_be(mut ihdr, h)
+    ihdr.push(8)
+    ihdr.push(6)
+    ihdr.push(0)
+    ihdr.push(0)
+    ihdr.push(0)
+    chunk(mut out, [73, 72, 68, 82], ihdr)
+    chunk(mut out, [73, 68, 65, 84], z)
+    chunk(mut out, [73, 69, 78, 68], Vec.new())
+    out
+}
+
+/// SHA-256 of a byte slice, for deterministic render hashes in tests and benchmarks.
+pub fn sha256_hex(bytes: [u8]) -> str {
+    let h = std.crypto.sha256(bytes)
+    let HEX: [u8; 16] = b"0123456789abcdef"
+    let out = ""
+    for b in h {
+        out.push_scalar(HEX[(b >> 4).to_u32()].to_u32())
+        out.push_scalar(HEX[(b & 15).to_u32()].to_u32())
+    }
+    out
+}

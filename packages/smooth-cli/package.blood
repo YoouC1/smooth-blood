@@ -1,0 +1,6 @@
+Package {
+    name: "smooth-cli"
+    version: "0.4.0"
+    entry: "smooth.cli.main"
+    deps: [Dep { name: "smooth-shapes" }, Dep { name: "smooth-core" }, Dep { name: "smooth-render" }, Dep { name: "smooth-shell" }]
+}

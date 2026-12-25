@@ -19,28 +19,28 @@ pub fn parse(text: str) -> Option<J> {
 
 fn parse_val(c: std.json.Cursor, depth: u64) -> Option<J> {
     if depth > 64 { return .None }
-    let k = c.kind() catch { _ => return .None }
+    let k = c.kind() catch { std.json.Bad { .. } => return .None }
     if k is .Null {
-        c.as_null() catch { _ => return .None }
+        c.as_null() catch { std.json.Bad { .. } => return .None }
         return .Some(.Null)
     }
     if k is .Bool {
-        let b = c.as_bool() catch { _ => return .None }
+        let b = c.as_bool() catch { std.json.Bad { .. } => return .None }
         return .Some(.Bool { v: b })
     }
     if k is .Number {
-        let n = c.as_f64() catch { _ => return .None }
+        let n = c.as_f64() catch { std.json.Bad { .. } => return .None }
         return .Some(.Num { v: n })
     }
     if k is .Str {
-        let s = c.as_str() catch { _ => return .None }
+        let s = c.as_str() catch { std.json.Bad { .. } => return .None }
         return .Some(.Str { v: s })
     }
     if k is .Array {
         let items: Vec<J> = Vec.new()
         let arr = c
         loop {
-            let e = arr.next_elem() catch { _ => break }
+            let e = arr.next_elem() catch { std.json.Bad { .. } => break }
             if e is .None { break }
             if e is .Some(ec) {
                 if parse_val(ec, depth + 1) is .Some(v) { items.push(v) } else { return .None }
@@ -52,10 +52,10 @@ fn parse_val(c: std.json.Cursor, depth: u64) -> Option<J> {
         let fields: Vec<(str, J)> = Vec.new()
         let obj = c
         loop {
-            let f = obj.next_field() catch { _ => break }
+            let f = obj.next_field() catch { std.json.Bad { .. } => break }
             if f is .None { break }
             if f is .Some(fl) {
-                let key = std.text.from_utf8_slice(fl.key_raw) catch { _ => return .None }
+                let key = std.text.from_utf8_slice(fl.key_raw) catch { std.Malformed { .. } => return .None }
                 if parse_val(fl.value, depth + 1) is .Some(v) {
                     fields.push((key, v))
                 } else {
@@ -86,7 +86,7 @@ pub fn J.at(j: J, i: u64) -> Option<J> {
 }
 
 fn parse_f64_opt(s: str) -> Option<f64> {
-    try { .Some(std.num.parse_f64(s)?) } catch { _ => .None }
+    try { .Some(std.num.parse_f64(s)?) } catch { std.Malformed { .. } => .None }
 }
 
 pub fn J.as_f64(j: J) -> Option<f64> {

@@ -1,0 +1,141 @@
+/// A scene description that can be painted in one pass or split into glass and content layers.
+namespace smooth.shell.scene
+
+pub enum Draw {
+    Rect { x: f64, y: f64, w: f64, h: f64, r: f64, top: shapes.color.Color, bottom: shapes.color.Color },
+    Stroke { x: f64, y: f64, w: f64, h: f64, r: f64, color: shapes.color.Color },
+    Text { x: f64, y: f64, s: str, color: shapes.color.Color, scale: f64, align: u8 },
+    Circle { x: f64, y: f64, r: f64, color: shapes.color.Color },
+    Ring { x: f64, y: f64, r: f64, thick: f64, color: shapes.color.Color, frac: f64 },
+    Line { x0: f64, y0: f64, x1: f64, y1: f64, color: shapes.color.Color },
+}
+
+pub struct Scene {
+    pub w: u32,
+    pub h: u32,
+    pub bg_top: shapes.color.Color,
+    pub bg_bottom: shapes.color.Color,
+    pub glow: shapes.color.Color,
+    pub draws: Vec<Draw>,
+}
+
+pub fn Scene.new(w: u32, h: u32, bg_top: shapes.color.Color, bg_bottom: shapes.color.Color, glow: shapes.color.Color) -> Scene {
+    Scene { w, h, bg_top, bg_bottom, glow, draws: Vec.new() }
+}
+
+pub fn Scene.rect(mut s: Scene, x: f64, y: f64, w: f64, h: f64, r: f64, top: shapes.color.Color, bottom: shapes.color.Color) {
+    s.draws.push(.Rect { x, y, w, h, r, top, bottom })
+}
+
+pub fn Scene.glass(mut s: Scene, x: f64, y: f64, w: f64, h: f64, r: f64, pal: shapes.color.Palette) {
+    s.draws.push(.Rect { x, y, w, h, r, top: pal.tint, bottom: pal.tint2 })
+    s.draws.push(.Stroke { x, y, w, h, r, color: pal.rim })
+}
+
+pub fn Scene.stroke(mut s: Scene, x: f64, y: f64, w: f64, h: f64, r: f64, color: shapes.color.Color) {
+    s.draws.push(.Stroke { x, y, w, h, r, color })
+}
+
+pub fn Scene.text(mut s: Scene, x: f64, y: f64, text: str, color: shapes.color.Color, scale: f64, align: u8) {
+    s.draws.push(.Text { x, y, s: text.clone(), color, scale, align })
+}
+
+pub fn Scene.circle(mut s: Scene, x: f64, y: f64, r: f64, color: shapes.color.Color) {
+    s.draws.push(.Circle { x, y, r, color })
+}
+
+pub fn Scene.ring(mut s: Scene, x: f64, y: f64, r: f64, thick: f64, color: shapes.color.Color, frac: f64) {
+    s.draws.push(.Ring { x, y, r, thick, color, frac })
+}
+
+pub fn Scene.line(mut s: Scene, x0: f64, y0: f64, x1: f64, y1: f64, color: shapes.color.Color) {
+    s.draws.push(.Line { x0, y0, x1, y1, color })
+}
+
+fn paint_backdrop(mut cv: render.raster.Canvas, s: Scene) {
+    cv.vgrad(0.0, 0.0, s.w.to_f64(), s.h.to_f64(), s.bg_top, s.bg_bottom)
+    // A soft glow where the accent would be on a wallpaper.
+    cv.circle(s.w.to_f64() * 0.28, s.h.to_f64() * 0.30, s.h.to_f64() * 0.42, s.glow)
+    cv.circle(s.w.to_f64() * 0.78, s.h.to_f64() * 0.72, s.h.to_f64() * 0.38, s.glow.alpha(s.glow.a * 0.6))
+}
+
+fn paint_rect(mut cv: render.raster.Canvas, d: Draw) {
+    match d {
+        .Rect { x, y, w, h, r, top, bottom } => cv.round_vgrad(x, y, w, h, r, top, bottom),
+        .Stroke { x, y, w, h, r, color } => {
+            // One-pixel rim: outer rounded rect blended then inner cut.
+            cv.round_rect(x, y, w, h, r, color)
+        }
+        _ => {}
+    }
+}
+
+fn paint_content(mut cv: render.raster.Canvas, d: Draw) {
+    match d {
+        .Text { x, y, s, color, scale, align } => {
+            if align == 1 { cv.text_center(x, y, s, color, scale) }
+            else if align == 2 { cv.text_right(x, y, s, color, scale) }
+            else { cv.text(x, y, s, color, scale) }
+        }
+        .Circle { x, y, r, color } => cv.circle(x, y, r, color),
+        .Ring { x, y, r, thick, color, frac } => {
+            cv.ring(x, y, r, thick, color.alpha(color.a * 0.22))
+            // Filled arc from the top, clockwise, by sampling short lines.
+            let steps: u64 = 72
+            let filled = (std.f64.clamp(frac, 0.0, 1.0) * steps.to_f64()).round().to_u64()
+            for i in 0..filled {
+                let a0 = -std.f64.PI / 2.0 + (i.to_f64() / steps.to_f64()) * 2.0 * std.f64.PI
+                let a1 = -std.f64.PI / 2.0 + ((i.to_f64() + 1.0) / steps.to_f64()) * 2.0 * std.f64.PI
+                cv.line(x + std.f64.cos(a0) * r, y + std.f64.sin(a0) * r, x + std.f64.cos(a1) * r, y + std.f64.sin(a1) * r, color)
+                cv.line(x + std.f64.cos(a0) * (r - thick), y + std.f64.sin(a0) * (r - thick), x + std.f64.cos(a1) * (r - thick), y + std.f64.sin(a1) * (r - thick), color)
+            }
+        }
+        .Line { x0, y0, x1, y1, color } => cv.line(x0, y0, x1, y1, color),
+        _ => {}
+    }
+}
+
+/// Paint the whole scene.
+pub fn full(s: Scene) -> render.raster.Canvas {
+    let cv = render.raster.Canvas.new(s.w, s.h, s.bg_bottom)
+    paint_backdrop(mut cv, s.clone())
+    for d in s.draws { paint_rect(mut cv, d.clone()) }
+    for d in s.draws { paint_content(mut cv, d.clone()) }
+    cv
+}
+
+/// Backdrop and glass only.
+pub fn glass_layer(s: Scene) -> render.raster.Canvas {
+    let cv = render.raster.Canvas.new(s.w, s.h, s.bg_bottom)
+    paint_backdrop(mut cv, s.clone())
+    for d in s.draws { paint_rect(mut cv, d) }
+    cv
+}
+
+/// Text, icons and marks on a transparent canvas.
+pub fn content_layer(s: Scene) -> render.raster.Canvas {
+    let clear = shapes.color.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    let cv = render.raster.Canvas.new(s.w, s.h, clear)
+    for d in s.draws { paint_content(mut cv, d) }
+    cv
+}
+
+/// Nearest-neighbour scaling for the `scale=` option.
+pub fn scaled(move cv: render.raster.Canvas, k: f64) -> render.raster.Canvas {
+    if k == 1.0 { return cv }
+    let w = (cv.w.to_f64() * k).round().to_u64().to_u32()
+    let h = (cv.h.to_f64() * k).round().to_u64().to_u32()
+    let px: Vec<u8> = Vec.new()
+    for y in 0..h {
+        let sy = std.num.min((y.to_f64() / k).to_u64(), cv.h.to_u64() - 1)
+        for x in 0..w {
+            let sx = std.num.min((x.to_f64() / k).to_u64(), cv.w.to_u64() - 1)
+            let at = (sy * cv.w.to_u64() + sx) * 4
+            px.push(cv.px[at])
+            px.push(cv.px[at + 1])
+            px.push(cv.px[at + 2])
+            px.push(cv.px[at + 3])
+        }
+    }
+    render.raster.Canvas { w, h, px }
+}

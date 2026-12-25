@@ -1,0 +1,48 @@
+/// Saving scenes to disk: a single PNG, or glass and content layers with a manifest.
+namespace smooth.shell.render
+
+pub fn save_png(scene: smooth.shell.scene.Scene, path: str, scale: f64) -> bool needs { std.sys.Fs } {
+    let cv = smooth.shell.scene.scaled(smooth.shell.scene.full(scene), scale)
+    cv.write_png(path)
+}
+
+fn put(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.write(path, std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+/// Split one scene into `glass.png`, `content.png` and a `layers.json` entry.
+pub fn save_layers(scene: smooth.shell.scene.Scene, dir: str, scale: f64) -> bool needs { std.sys.Fs } {
+    let ok = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+    if !ok { return false }
+    let glass = smooth.shell.scene.scaled(smooth.shell.scene.glass_layer(scene.clone()), scale)
+    let content = smooth.shell.scene.scaled(smooth.shell.scene.content_layer(scene), scale)
+    glass.write_png("$dir/glass.png") && content.write_png("$dir/content.png")
+}
+
+/// Manifest for a layers run: dimensions and how many marks each kind drew.
+pub fn manifest(name: str, scene: smooth.shell.scene.Scene, scale: f64) -> str {
+    let w = (scene.w.to_f64() * scale).round().to_u64()
+    let h = (scene.h.to_f64() * scale).round().to_u64()
+    let rects: u64 = 0
+    let strokes: u64 = 0
+    let texts: u64 = 0
+    let circles: u64 = 0
+    let rings: u64 = 0
+    let lines: u64 = 0
+    for d in scene.draws {
+        match d {
+            .Rect { .. } => rects += 1,
+            .Stroke { .. } => strokes += 1,
+            .Text { .. } => texts += 1,
+            .Circle { .. } => circles += 1,
+            .Ring { .. } => rings += 1,
+            .Line { .. } => lines += 1,
+        }
+    }
+    let out = "{\n  \"view\": \"$name\",\n  \"width\": $w,\n  \"height\": $h,\n  \"scale\": $scale,\n  \"draws\": { \"rect\": $rects, \"stroke\": $strokes, \"text\": $texts, \"circle\": $circles, \"ring\": $rings, \"line\": $lines }\n}\n"
+    out
+}
+
+pub fn save_manifest(dir: str, text: str) -> bool needs { std.sys.Fs } {
+    put("$dir/layers.json", text)
+}

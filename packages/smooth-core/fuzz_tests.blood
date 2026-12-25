@@ -2,6 +2,7 @@
 /// None may crash or run for long: what they read comes from the network, other programs and people.
 namespace fuzz_tests
 
+@derive(Copy)
 struct Dice {
     pub s: u64,
 }
@@ -22,19 +23,19 @@ fn damage(seed: str, mut d: Dice) -> str {
         let at = d.roll(c.len() + 1)
         match d.roll(4) {
             0 => { let sp: std.text.Char = ' '; while c.len() > at { let _ = c.pop() ?? sp } }
-            1 => { if at < c.len() { let sp: std.text.Char = ' '; let _ = c.remove(at) catch { _ => sp } } }
+            1 => { if at < c.len() { let sp: std.text.Char = ' '; let _ = c.remove(at) catch { std.NotFound { .. } => sp } } }
             2 => {
                 if at < c.len() {
                     let to = std.num.min(at + d.roll(12), c.len())
                     let piece: Vec<std.text.Char> = Vec.new()
                     for k in at..to { piece.push(c[k]) }
-                    for k in 0..piece.len() { try { c.insert(at + k, piece[k])? } catch { _ => () } }
+                    for k in 0..piece.len() { let _ = try { c.insert(at + k, piece[k])?; true } catch { std.NotFound { .. } => false } }
                 }
             }
             _ => {
                 let add = bits[d.roll(22)]
                 let k = at
-                for ch in add.chars() { try { c.insert(k, ch)? } catch { _ => () }; k += 1 }
+                for ch in add.chars() { let _ = try { c.insert(k, ch)?; true } catch { std.NotFound { .. } => false }; k += 1 }
             }
         }
     }
@@ -53,10 +54,12 @@ test "garbage calendars" (seed: u64) {
         "BEGIN:VEVENT\nDTSTART:20260101\nRRULE:FREQ=DAILY\nEND:VEVENT\nBEGIN:VEVENT\nDTSTART:20240229\nRRULE:FREQ=YEARLY\nEND:VEVENT",
     ]
     for s in seeds {
-        let _ = smooth.ics.events(s, from, to, { x => x + 3600 })
+        let n = smooth.ics.events(s, from, to, { x => x + 3600 }).len()
+        assert n <= 4000
         for _ in 0..200 {
             let bad = damage(s, mut d)
-            let _ = smooth.ics.events(bad, from, to, { x => x + 3600 })
+            let got = smooth.ics.events(bad, from, to, { x => x + 3600 }).len()
+            assert got < 73000
         }
     }
 }
@@ -76,17 +79,28 @@ test "garbage network answers" (seed: u64) {
 test "garbage releases" (seed: u64) {
     let d = Dice { s: 0x9E3779B97F4A7C15 ^ seed }
     let seed = "{\"tag_name\":\"v0.3.0\",\"html_url\":\"https://github.com/fursonek/smooth/releases/tag/v0.3.0\",\"body\":\"Hi\\n## New\\n- **a** [b](c) `d`\\n  e\",\"assets\":[{\"name\":\"smooth.exe\",\"size\":3000000,\"digest\":\"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\"url\":\"https://api.github.com/repos/fursonek/smooth/releases/assets/1\",\"browser_download_url\":\"https://github.com/fursonek/smooth/releases/download/v0.3.0/smooth.exe\"}]}"
-    for _ in 0..200 { let _ = smooth.release.read(damage(seed, mut d)) }
+    let found: u64 = 0
+    for _ in 0..200 {
+        if smooth.release.read(damage(seed, mut d)) is .Some(r) {
+            found += 1
+            assert r.sum.len() == 0 || r.sum.len() == 64
+        }
+    }
+    assert found <= 200
 }
 
 test "garbage plan limits" (seed: u64) {
     let d = Dice { s: 0x9E3779B97F4A7C15 ^ seed }
     let claude = "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":58.2,\"resets_at\":1782300000},\"seven_day\":{\"used_percentage\":34,\"resets_at\":1782900000}},\"model\":{\"display_name\":\"x\"}}"
+    let plans: u64 = 0
     for _ in 0..200 {
         if smooth.usage.claude(damage(claude, mut d), 1782290000) is .Some(p) {
+            plans += 1
+            assert p.windows.len() <= 16
             for w in p.windows { let _ = (w.current(1782290000), w.runs_out(1782290000), w.gone(1782290000)) }
         }
     }
+    assert plans <= 200
     let own = "[{\"name\":\"Budget\",\"windows\":[{\"label\":\"Tokens\",\"used\":40,\"of\":200,\"resets_at\":\"2027-02-01T00:00:00+02:00\",\"minutes\":43200}]}]"
     for _ in 0..200 { let _ = smooth.usage.own(damage(own, mut d), "file", 0) }
     let codex = "{\"timestamp\":\"2026-12-24T10:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"rate_limits\":{\"primary\":{\"used_percent\":81.0,\"window_minutes\":300,\"resets_at\":1782300000},\"secondary\":{\"used_percent\":61.0,\"window_minutes\":10080,\"resets_in_seconds\":4000},\"plan_type\":\"plus\"}}}"

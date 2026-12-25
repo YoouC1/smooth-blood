@@ -51,7 +51,7 @@ pub fn arrange(mut order: Vec<str>, pins: Vec<str>, windows: Vec<(i64, str)>, hi
                 if have { break }
             }
             if !have { at = 0 }
-            try { order.insert(at, p.clone())? } catch { _ => () }
+            let _ = try { order.insert(at, p.clone())?; true } catch { std.NotFound { .. } => false }
         }
     }
     // Older windows are at the back.
@@ -83,7 +83,7 @@ fn eq_ignore(a: str, b: str) -> bool {
 }
 
 fn split_path(p: str) -> Option<(str, str)> {
-    let at = try { p.rfind("\\")? } catch { _ => return .None }
+    let at = try { p.rfind("\\")? } catch { std.NotFound { .. } => return .None }
     let dir = p[..=at].lower()
     let name = p[at + 1 .. p.len()].lower()
     .Some((dir, name))

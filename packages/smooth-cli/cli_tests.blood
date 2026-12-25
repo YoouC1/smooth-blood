@@ -1,0 +1,78 @@
+namespace cli_tests
+
+fn file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } {
+    try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => Vec.new() }
+}
+
+test "render options parse light, polish, scale and accent" {
+    let d = smooth.cli.parse_opts(["bar"])
+    assert !d.light && !d.polish && d.scale == 1.0 && d.accent.is_none()
+    let o = smooth.cli.parse_opts(["bar", "light", "pl", "scale=3", "accent=#e0524a"])
+    assert o.light && o.polish && o.scale == 3.0
+    match o.accent {
+        .Some(c) => assert shapes.color.Color.hex(c) == "#e0524a",
+        .None => assert false,
+    }
+    // A broken scale falls back to 1 and a broken accent is ignored.
+    let bad = smooth.cli.parse_opts(["x", "scale=many", "accent=zzz"])
+    assert bad.scale == 1.0 && bad.accent.is_none()
+}
+
+test "claude status line prints the plan limits" {
+    let json = "{\"model\":{\"display_name\":\"Opus 4.5\"},\"rate_limits\":{\"five_hour\":{\"used_percentage\":62,\"resets_at\":1766700000},\"seven_day\":{\"used_percentage\":34,\"resets_at\":1767000000}}}"
+    assert smooth.cli.claude_line(json, 1766600000) == "Opus 4.5 · 5h 38% left · 7d 65% left"
+    // Without a model name it says Claude, and without limits it says only that.
+    assert smooth.cli.claude_line("{}", 0) == "Claude"
+}
+
+test "version, help and unknown options" {
+    provide { std.sys.Clock.Live } {
+    provide { std.sys.Env.Empty } {
+    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs } {
+        assert smooth.cli.run(["--version"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "Smooth 0.4.0\n"
+        std.sys.Stdio.Capture.clear_stdout()
+        assert smooth.cli.run(["--help"]) == 0
+        let help = std.sys.Stdio.Capture.stdout_text()?
+        assert help.starts_with("smooth [option]")
+        std.sys.Stdio.Capture.clear_stdout()
+        assert smooth.cli.run(["--bogus"]) == 2
+        assert std.sys.Stdio.Capture.stderr_text()?.starts_with("unknown option: --bogus")
+    }
+    }
+    }
+    }
+}
+
+test "render writes a png and layers, and refuses bad names" {
+    provide { std.sys.Stdio.Capture } {
+    provide { std.sys.MemFs } {
+        let dir = "/tmp/smooth-blood-cli-test"
+        let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+        let out = std.path.join(dir, "bar.png")
+        assert smooth.cli.render(["bar", out.clone(), "pl"]) == 0
+        let bytes = file_bytes(out)
+        assert bytes.len() > 200 && bytes[0] == 137 && bytes[1] == 80
+        // The same command twice gives the same picture.
+        let out2 = std.path.join(dir, "bar2.png")
+        assert smooth.cli.render(["bar", out2.clone(), "pl"]) == 0
+        assert render.png.sha256_hex(file_bytes(out).view_of()) == render.png.sha256_hex(file_bytes(out2).view_of())
+        // A view with data after the name.
+        let sum = std.path.join(dir, "sum.png")
+        assert smooth.cli.render(["search:2+2", sum.clone()]) == 0
+        assert file_bytes(sum).len() > 200
+        // Layers.
+        let layer_dir = std.path.join(dir, "layers")
+        assert smooth.cli.render(["layers", layer_dir.clone(), "bar", "home", "pl"]) == 0
+        assert file_bytes(std.path.join(layer_dir.clone(), "bar/glass.png")).len() > 200
+        assert file_bytes(std.path.join(layer_dir.clone(), "bar/content.png")).len() > 100
+        let text = smooth.store.read(std.path.join(layer_dir.clone(), "layers.json")) ?? ""
+        assert text.contains("\"dir\": \"bar\"") && text.contains("\"dir\": \"home\"")
+        // Unknown views exit 2 and write nothing.
+        let bad = std.path.join(dir, "bad.png")
+        assert smooth.cli.render(["nope", bad.clone()]) == 2
+        assert file_bytes(bad).len() == 0
+    }
+    }
+}

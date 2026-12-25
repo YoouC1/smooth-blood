@@ -272,10 +272,10 @@ pub fn t3(json: str) -> Option<Plan> {
     }
     let driver = match v.get("driver") { .Some(d) => d.as_str() ?? "", .None => "" }
     let instance = match v.get("instanceId") { .Some(d) => d.as_str() ?? "", .None => "" }
-    let maker = if driver == "claudeAgent" { "Claude".clone() }
-        else if driver == "opencode" { "OpenCode".clone() }
+    let maker = if driver == "claudeAgent" { "Claude" }
+        else if driver == "opencode" { "OpenCode" }
         else { smooth.i18n.capital(driver) }
-    let id = if instance == "claudeAgent" { "claude".clone() }
+    let id = if instance == "claudeAgent" { "claude" }
         else if instance == "" { driver.clone() }
         else { instance.clone() }
     if windows.len() == 0 || id.is_empty() { return .None }

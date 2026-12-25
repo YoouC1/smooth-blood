@@ -107,7 +107,7 @@ pub fn Date.key(d: Date) -> str {
 }
 
 pub fn parse_i64_opt(s: str) -> Option<i64> {
-    try { .Some(std.num.parse_i64(s)?) } catch { _ => .None }
+    try { .Some(std.num.parse_i64(s)?) } catch { std.Malformed { .. } => .None, std.Overflow { .. } => .None }
 }
 
 pub fn Date.parse(s: str) -> Option<Date> {

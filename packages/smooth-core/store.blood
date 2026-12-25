@@ -12,7 +12,7 @@ pub fn is_not_found(e: std.sys.IoError) -> bool {
 pub fn read(path: str) -> Option<str> needs { std.sys.Fs } {
     let bytes = try {
         std.sys.Fs.read(path)?
-    } catch { _ => return .None }
+    } catch { std.sys.IoError { .. } => return .None }
     let b = bytes.view_of()
     if b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE {
         let units: Vec<u16> = Vec.new()
@@ -25,22 +25,22 @@ pub fn read(path: str) -> Option<str> needs { std.sys.Fs } {
     }
     let start = if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF { 3 } else { 0 }
     let body = b[start..b.len()]
-    let valid = try { std.bytes.validate_utf8(body)?; true } catch { _ => false }
+    let valid = try { std.bytes.validate_utf8(body)?; true } catch { std.Malformed { .. } => false }
     if !valid {
         copy_bad(path)
         return .Some(std.text.from_utf8_lossy(body))
     }
-    .Some(std.text.from_utf8_slice(body) catch { _ => std.text.from_utf8_lossy(body) })
+    .Some(std.text.from_utf8_slice(body) catch { std.Malformed { .. } => std.text.from_utf8_lossy(body) })
 }
 
 fn copy_bad(path: str) needs { std.sys.Fs } {
-    let _ = std.sys.Fs.copy_file(path, bad_path(path)) catch { _ => 0 }
+    let _ = std.sys.Fs.copy_file(path, bad_path(path)) catch { std.sys.IoError { .. } => 0u64 }
 }
 
 pub fn bad_path(path: str) -> str {
     // `foo.json` -> `foo.bad`
-    let dot = try { path.rfind(".")? } catch { _ => return path.clone() }
-    let slash = try { path.rfind("/")? } catch { _ => 0 }
+    let dot = try { path.rfind(".")? } catch { std.NotFound { .. } => return path.clone() }
+    let slash = try { path.rfind("/")? } catch { std.NotFound { .. } => 0u64 }
     if dot > slash {
         let out = path[..dot].clone()
         out.push(".bad")
@@ -63,8 +63,8 @@ fn from_utf16(units: Vec<u16>) -> str {
 /// Reads a file, or gives the default. A file that makes no sense is kept as `.bad`.
 pub fn load<T: std.Json + std.Clone>(path: str, _default: T) -> T needs { std.sys.Fs } {
     let .Some(text) = read(path) else { return _default.clone() }
-    let got = std.json.decode<T>(text) catch { _ => {
-        let _ = std.sys.Fs.copy_file(path, bad_path(path)) catch { _ => 0 }
+    let got = std.json.decode<T>(text) catch { std.json.Bad { .. } => {
+        let _ = std.sys.Fs.copy_file(path, bad_path(path)) catch { std.sys.IoError { .. } => 0u64 }
         return _default.clone()
     } }
     got
@@ -76,16 +76,18 @@ pub fn save<T: std.Json>(path: str, value: T) -> bool needs { std.sys.Fs } {
 }
 
 pub fn write_atomic(path: str, text: str) -> bool needs { std.sys.Fs } {
-    let dir = std.path.parent(path) catch { _ => "" }
-    if !dir.is_empty() { try { std.sys.Fs.make_dir_all(dir)? } catch { _ => () } }
+    if std.path.parent_view(path) is .Some(parent) {
+        let dir = parent.to_owned()
+        if !dir.is_empty() { let _ = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false } }
+    }
     try {
         std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
         true
-    } catch { _ => false }
+    } catch { std.sys.IoError { .. } => false }
 }
 
 /// A timer that outlives a restart of the program.
-@derive(std.Json)
+@derive(std.Json, Copy)
 pub struct KeptTimer {
     pub total: i64,
     /// Milliseconds that were left when it was written down.

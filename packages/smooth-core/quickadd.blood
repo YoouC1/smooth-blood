@@ -2,7 +2,7 @@
 /// Port of `crates/core/src/quickadd.rs`.
 namespace smooth.quickadd
 pub fn find_opt(s: str, needle: str) -> Option<u64> {
-    try { .Some(s.find(needle)?) } catch { _ => .None }
+    try { .Some(s.find(needle)?) } catch { std.NotFound { .. } => .None }
 }
 
 

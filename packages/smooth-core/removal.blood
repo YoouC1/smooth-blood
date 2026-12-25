@@ -123,14 +123,14 @@ pub fn Entries.new(list: Vec<Entry>) -> Entries {
     let v: Vec<Known> = Vec.new()
     for e0 in list {
         let e = e0.clone()
-        let tool = path(split_cmd(e.command.clone()).0)
-        let home = match home_of(tool) { .Some(h) => h, .None => "".clone() }
-        v.push(Known { name: plain(e.name.clone()), place: path(e.place.clone()), icon: icon_of(e.icon.clone()), home, vague: false, entry: e })
+        let tool = path(split_cmd(e.command).0)
+        let home = match home_of(tool) { .Some(h) => h, .None => "" }
+        v.push(Known { name: plain(e.name), place: path(e.place), icon: icon_of(e.icon), home, vague: false, entry: e })
     }
     for i in 0..v.len() {
         let vague = shared(v[i].place.clone())
         for j in 0..v.len() {
-            if i != j && inside(v[j].place.clone(), v[i].place.clone()) { vague = true }
+            if i != j && inside(v[j].place, v[i].place) { vague = true }
         }
         v[i].vague = vague
     }
@@ -139,7 +139,7 @@ pub fn Entries.new(list: Vec<Entry>) -> Entries {
 
 fn home_of(p: str) -> Option<str> {
     if smooth.quickadd.find_opt(p.clone(), "\\") is .None { return .None }
-    let at = try { p.rfind("\\")? } catch { _ => return .None }
+    let at = try { p.rfind("\\")? } catch { std.NotFound { .. } => return .None }
     .Some(p[..at].clone())
 }
 
@@ -154,8 +154,8 @@ pub fn Entries.find(e: Entries, name_in: str, file_in: str) -> Option<Entry> {
         if !file.is_empty() {
             if k.icon == file { s += 500 }
             if !k.place.is_empty() {
-                if !k.vague && inside(file.clone(), k.place.clone()) { s += 200 + std.num.min(k.place.len(), 250).to_i64() }
-            } else if inside(file.clone(), k.home.clone()) && !shared(k.home.clone()) {
+                if !k.vague && inside(file, k.place) { s += 200 + std.num.min(k.place.len(), 250).to_i64() }
+            } else if inside(file, k.home) && !shared(k.home) {
                 s += 200
             }
         }
@@ -225,7 +225,7 @@ pub fn split(line: str, exists_trust: bool) -> (str, str) {
         if smooth.quickadd.find_opt(l.clone(), " ") is .Some(sp) { sp } else { l.len() }
     }
     let cmd = trim_quotes(l[..cut].clone())
-    let rest = if cut < l.len() { l[cut..l.len()].trim().clone() } else { "".clone() }
+    let rest = if cut < l.len() { l[cut..l.len()].trim().clone() } else { "" }
     (cmd, rest)
 }
 

@@ -1,0 +1,176 @@
+/// The `smooth` command line: version and help, headless rendering, layer splitting and the
+/// Claude Code status line. The interactive Windows shell is out of scope on this host.
+namespace smooth.cli
+
+pub const APP: str = "Smooth"
+pub const VERSION: str = "0.4.0"
+
+pub const HELP: str = "smooth [option]
+  (nothing)     start, or open the settings of the running copy
+  --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
+  --quit        end the running copy
+  --restore     bring the Windows taskbar back
+  --install     copy to your programs, with a shortcut
+  --uninstall   remove that copy
+  --render      paint one view to a PNG, or split views into layers
+  --claude-statusline  print the Claude Code status line
+  --version"
+
+/// Options shared by every `--render` run.
+pub fn parse_opts(args: Vec<str>) -> smooth.shell.views.Opts {
+    let light = false
+    let polish = false
+    let scale = 1.0
+    let accent: Option<shapes.color.Color> = .None
+    for a in args {
+        if a == "--light" || a == "light" { light = true }
+        if a == "pl" { polish = true }
+        if a.starts_with("scale=") {
+            let v = a[6..a.len()].clone()
+            let k = std.num.parse_f64(v) ?? 1.0
+            if k > 0.0 { scale = k }
+        }
+        if a.starts_with("accent=") {
+            let v = a[7..a.len()].clone()
+            accent = shapes.color.Color.parse(v)
+        }
+    }
+    smooth.shell.views.Opts { light, polish, scale, accent }
+}
+
+fn say(s: str) needs { std.sys.Stdio } {
+    let _ = try { std.sys.Stdio.write_out(s)?; 0u64 } catch { std.sys.IoError { .. } => 0u64 }
+}
+
+pub fn unknown_view(name: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("unknown view: $name")
+    2
+}
+
+/// `--render <view> out.png [light] [pl] [scale=…] [accent=#rrggbb]`,
+/// `--render layers <folder> <view>…`.
+pub fn render(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.is_empty() { return unknown_view("bar") }
+    let o = parse_opts(args.clone())
+    let name = args[0].clone()
+    if name == "layers" {
+        if args.len() < 3 {
+            std.sys.Stdio.eprintln("layers needs a folder and a view")
+            return 2
+        }
+        let dir = args[1].clone()
+        let ok_dir = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+        if !ok_dir {
+            std.sys.Stdio.eprintln("cannot create $dir")
+            return 1
+        }
+        let made: u64 = 0
+        let names: Vec<str> = Vec.new()
+        for i in 2..args.len() {
+            let a = args[i].clone()
+            if a == "light" || a == "pl" || smooth.quickadd.find_opt(a.clone(), "=").is_some() { continue }
+            names.push(a)
+        }
+        let summary = "{\n  \"views\": [\n"
+        for i in 0..names.len() {
+            let view = names[i].clone()
+            if smooth.shell.views.build(o, view.clone()) is .Some(sc) {
+                let sub = "$dir/$view"
+                if smooth.shell.render.save_layers(sc.clone(), sub.clone(), o.scale) && smooth.shell.render.save_manifest(sub.clone(), smooth.shell.render.manifest(view.clone(), sc, o.scale)) {
+                    made += 1
+                    if made > 1 { summary.push(",\n") }
+                    summary.push("    { \"dir\": \"$view\", \"width\": ${sc.w}, \"height\": ${sc.h}, \"draws\": ${sc.draws.len()} }")
+                }
+            }
+        }
+        summary.push("\n  ]\n}\n")
+        let ok = smooth.shell.render.save_manifest(dir.clone(), summary)
+        if !ok {
+            std.sys.Stdio.eprintln("cannot write $dir/layers.json")
+            return 1
+        }
+        return 0
+    }
+    let sc = match smooth.shell.views.build(o, name.clone()) {
+        .Some(s) => s,
+        .None => return unknown_view(name.clone()),
+    }
+    let out = if args.len() > 1 { args[1].clone() } else { "out.png" }
+    if smooth.shell.render.save_png(sc, out.clone(), o.scale) {
+        0
+    } else {
+        std.sys.Stdio.eprintln("cannot write $out")
+        1
+    }
+}
+
+/// Claude Code's status line: read its JSON from stdin, print `Model · 5h 62% · 7d 34%`.
+pub fn claude_line(text: str, seen: i64) -> str {
+    let plan = smooth.usage.claude(text.clone(), seen)
+    let model = "Claude"
+    let left = ""
+    let cfg = smooth.config.Config.default()
+    let count = cfg.ai.count
+    if count == .Left { left = " left" }
+    if smooth.quickadd.find_opt(text.clone(), "\"display_name\":") is .Some(at) {
+        let rest = text[at + 15 .. text.len()].clone()
+        let name = ""
+        let started = false
+        for c in rest.chars() {
+            if c == 34 { if started { break } else { started = true; continue } }
+            if started { name.push_scalar(c) }
+        }
+        if !name.is_empty() { model = name.clone() }
+    }
+    let out = model.clone()
+    match plan {
+        .Some(p) => {
+            for w in p.windows {
+                let win = if w.length < 86400 { "5h" } else { "7d" }
+                let pct = smooth.config.Ai.shown(cfg.ai, w.used / 100.0) * 100.0
+                out.push(" · $win ${pct.to_i64()}%$left")
+            }
+        }
+        .None => {}
+    }
+    out
+}
+
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let first = if args.len() > 0 { args[0].clone() } else { "" }
+    if first == "--version" {
+        say("$APP $VERSION\n")
+        return 0
+    }
+    if first == "--help" || first == "-h" || first == "/?" {
+        say("$HELP\n")
+        return 0
+    }
+    if first == "--render" {
+        let rest: Vec<str> = Vec.new()
+        for i in 1..args.len() { rest.push(args[i].clone()) }
+        return render(rest)
+    }
+    if first == "--claude-statusline" {
+        let raw = try { std.sys.Stdio.read_all_bytes(1_000_000)? } catch { std.sys.IoError { .. } => std.bytes.Bytes.new() }
+        let json = raw.into_str_lossy()
+        let seen = std.time.wall_ns() / 1_000_000_000
+        say(claude_line(json, seen))
+        say("\n")
+        return 0
+    }
+    if first.is_empty() || first == "--try" {
+        std.sys.Stdio.eprintln("smooth: the interactive shell needs Windows and Direct2D; on this system use --render, --version or --help")
+        return 1
+    }
+    if first == "--quit" || first == "--restore" || first == "--install" || first == "--uninstall" || first == "--guard" || first == "--watch" || first == "--handover" {
+        std.sys.Stdio.eprintln("smooth: $first talks to the Windows taskbar and is not available on this system")
+        return 1
+    }
+    std.sys.Stdio.eprintln("unknown option: $first\n$HELP")
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    run(std.os.args())
+}

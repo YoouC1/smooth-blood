@@ -85,8 +85,8 @@ pub fn drop_index(centres: Vec<f64>, from: u64, x: f64) -> u64 {
 
 pub fn move_item<T>(mut v: Vec<T>, from: u64, to: u64) {
     if from != to && from < v.len() && to < v.len() {
-        let got: Option<T> = try { Option.Some(v.remove(from)?) } catch { _ => Option.None }
-        if got is .Some(x) { try { v.insert(to, x)? } catch { _ => () } }
+        let got: Option<T> = try { Option.Some(v.remove(from)?) } catch { std.NotFound { .. } => Option.None }
+        if got is .Some(x) { let _ = try { v.insert(to, x)?; true } catch { std.NotFound { .. } => false } }
     }
 }
 

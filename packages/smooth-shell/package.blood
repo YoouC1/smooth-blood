@@ -1,0 +1,5 @@
+Package {
+    name: "smooth-shell"
+    version: "0.4.0"
+    deps: [Dep { name: "smooth-motion" }, Dep { name: "smooth-shapes" }, Dep { name: "smooth-core" }, Dep { name: "smooth-render" }]
+}

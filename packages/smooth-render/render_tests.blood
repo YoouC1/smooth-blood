@@ -1,0 +1,69 @@
+namespace render_tests
+
+test "png has the right header, size and crc" {
+    let px: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]
+    let out = render.png.encode(2, 2, px)
+    assert out.len() > 50
+    assert out[0] == 137 && out[1] == 80 && out[2] == 78 && out[3] == 71
+    // IHDR holds width and height as big-endian u32 at offsets 16 and 20.
+    assert out[16] == 0 && out[19] == 2
+    assert out[23] == 2
+    // The end chunk is IEND: its type sits 8 bytes before the end.
+    let n = out.len()
+    assert out[n - 8] == 73 && out[n - 7] == 69 && out[n - 6] == 78 && out[n - 5] == 68
+    // A one-pixel change changes the PNG.
+    let other: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 254]
+    let out2 = render.png.encode(2, 2, other)
+    assert out != out2
+    assert render.png.sha256_hex(out.view_of()) == render.png.sha256_hex(out.view_of())
+    assert render.png.sha256_hex(out.view_of()) != render.png.sha256_hex(out2.view_of())
+}
+
+test "font covers ascii and folds diacritics" {
+    let a = render.font.glyph(std.text.Char(65u32))
+    assert a[0] != 0
+    let space = render.font.glyph(std.text.Char(32u32))
+    assert space[0] == 0 && space[1] == 0 && space[2] == 0 && space[3] == 0 && space[4] == 0
+    // Every visible character of the printable range inks something.
+    let blank: u64 = 0
+    for c in 33..127 {
+        let g = render.font.glyph(std.text.Char(c.to_u32()))
+        let any = false
+        for col in g { if col != 0 { any = true } }
+        if !any { blank += 1 }
+    }
+    assert blank == 0
+    // Polish letters map onto their base letter.
+    assert render.font.glyph(std.text.Char(378u32)) == render.font.glyph(std.text.Char(122u32))
+}
+
+test "text width and ink" {
+    let clear = shapes.color.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    let cv = render.raster.Canvas.new(40, 20, clear)
+    assert cv.text_width("AB", 1.0) == 11.0
+    assert cv.text_width("AB", 2.0) == 22.0
+    assert cv.text_width("", 1.0) == 0.0
+    let white = shapes.color.Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    cv.text(2.0, 2.0, "Hi", white, 1.0)
+    let lit: u64 = 0
+    for i in 0..cv.px.len() { if cv.px[i] > 0 { lit += 1 } }
+    assert lit > 0
+    let cv2 = render.raster.Canvas.new(40, 20, clear)
+    cv2.text(2.0, 2.0, "  ", white, 1.0)
+    let lit2: u64 = 0
+    for i in 0..cv2.px.len() { if cv2.px[i] > 0 { lit2 += 1 } }
+    assert lit2 == 0
+}
+
+test "rounded rect and ring only touch their own area" {
+    let clear = shapes.color.Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+    let red = shapes.color.Color { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }
+    let cv = render.raster.Canvas.new(32, 32, clear)
+    cv.round_rect(4.0, 4.0, 24.0, 24.0, 8.0, red)
+    assert cv.px[0] == 0 && cv.px[1] == 0 && cv.px[2] == 0
+    assert cv.px[(16 * 32 + 16) * 4] >= 250
+    let cv2 = render.raster.Canvas.new(32, 32, clear)
+    cv2.ring(16.0, 16.0, 10.0, 3.0, red)
+    assert cv2.px[(16 * 32 + 16) * 4] == 0
+    assert cv2.px[(16 * 32 + 25) * 4] >= 250
+}

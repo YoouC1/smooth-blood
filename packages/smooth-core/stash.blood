@@ -43,11 +43,11 @@ pub fn Sort.all() -> [Sort; 4] {
 
 pub fn is_picture(path: str) -> bool {
     let base = ""
-    let slash = try { path.rfind("/")? } catch { _ => 0 }
-    let bslash = try { path.rfind("\\")? } catch { _ => 0 }
+    let slash = try { path.rfind("/")? } catch { std.NotFound { .. } => 0u64 }
+    let bslash = try { path.rfind("\\")? } catch { std.NotFound { .. } => 0u64 }
     let at = std.num.max(slash, bslash)
     if at > 0 { base = path[at + 1 .. path.len()].clone() } else { base = path.clone() }
-    let dot = try { base.rfind(".")? } catch { _ => return false }
+    let dot = try { base.rfind(".")? } catch { std.NotFound { .. } => return false }
     let ext = base[dot + 1 .. base.len()].lower()
     ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "gif" || ext == "webp" || ext == "bmp" || ext == "tif"
         || ext == "tiff" || ext == "heic" || ext == "avif" || ext == "ico"
@@ -55,8 +55,8 @@ pub fn is_picture(path: str) -> bool {
 
 /// Did a picture on the clipboard come from a program that takes screenshots?
 pub fn is_shot(program: str, keys: Option<u64>) -> bool {
-    let slash = try { program.rfind("/")? } catch { _ => 0 }
-    let bslash = try { program.rfind("\\")? } catch { _ => 0 }
+    let slash = try { program.rfind("/")? } catch { std.NotFound { .. } => 0u64 }
+    let bslash = try { program.rfind("\\")? } catch { std.NotFound { .. } => 0u64 }
     let at = std.num.max(slash, bslash)
     let base = if at > 0 { program[at + 1 .. program.len()].lower() } else { program.lower() }
     let p = if base.ends_with(".exe") { base[..base.len() - 4].clone() } else { base.clone() }
@@ -124,7 +124,7 @@ pub fn StashItem.line(i: StashItem) -> str {
     match i.kind {
         .Text { v } => t = v.clone(),
         .Code { code, .. } => t = code.clone(),
-        _ => return "".clone(),
+        _ => return "",
     }
     let head = t.trim_start()
     let out = ""
@@ -230,7 +230,7 @@ pub fn Stash.push(mut s: Stash, kind: StashKind, at: i64, picture: Option<Pictur
     let new_item = StashItem { id: 0, at, pinned: false, kind: kind.clone(), picture: .None }
     if found >= 0 {
         let idx = found.to_u64()
-        new_item = s.items.remove(idx) catch { _ => StashItem { id: 0, at, pinned: false, kind: kind.clone(), picture: .None } }
+        new_item = s.items.remove(idx) catch { std.NotFound { .. } => StashItem { id: 0, at, pinned: false, kind: kind.clone(), picture: .None } }
     } else {
         s.next += 1
         new_item.id = s.next
@@ -241,7 +241,7 @@ pub fn Stash.push(mut s: Stash, kind: StashKind, at: i64, picture: Option<Pictur
         new_item.picture = .Some(Picture { shot: p.shot || was_shots, w: p.w, h: p.h, bytes: p.bytes })
     }
     let image = new_item.is_image()
-    s.items.insert(0, new_item) catch { _ => () }
+    let _ = try { s.items.insert(0, new_item)?; true } catch { std.NotFound { .. } => false }
     s.trim(image)
 }
 
@@ -259,7 +259,7 @@ fn Stash.trim(mut s: Stash, image: bool) -> Vec<str> {
         for i in of { sum += s.items[i].weight() }
         if of.len() > 1 && (of.len() > most || sum > bytes) {
             let last = of[of.len() - 1]
-            let got: Option<StashItem> = try { Option.Some(s.items.remove(last)?) } catch { _ => Option.None }
+            let got: Option<StashItem> = try { Option.Some(s.items.remove(last)?) } catch { std.NotFound { .. } => Option.None }
             if got is .Some(item) { gone.push(item) } else { break }
         } else {
             break

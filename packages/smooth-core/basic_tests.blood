@@ -2,7 +2,7 @@ namespace core_tests
 
 fn ok(src: str, want: str) {
     let got = smooth.calc.eval(src)
-    let s = match got { .Some(v) => smooth.calc.show(v), .None => "none".clone() }
+    let s = match got { .Some(v) => smooth.calc.show(v), .None => "none" }
     assert s == want
 }
 
@@ -97,7 +97,7 @@ fn best(q: str, names: [str]) -> str {
             if !have || s > bs { bs = s; bi = i; have = true }
         }
     }
-    if have { names[bi].clone() } else { "none".clone() }
+    if have { names[bi].clone() } else { "none" }
 }
 
 test "search ranks" {

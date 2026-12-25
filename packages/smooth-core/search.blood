@@ -276,7 +276,7 @@ pub fn as_url(q: str) -> Option<str> {
     if !host.contains(".") || host.starts_with(".") { return .None }
     let tld = ""
     if smooth.quickadd.find_opt(host.clone(), ".") is .Some(_) {
-        let last = try { host.rfind(".")? } catch { _ => 0 }
+        let last = try { host.rfind(".")? } catch { std.NotFound { .. } => 0u64 }
         tld = host[last + 1 .. host.len()].clone()
     }
     let _ = slash

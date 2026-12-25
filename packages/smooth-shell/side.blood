@@ -1,0 +1,99 @@
+/// Auto-hide and pill priority: what a screen shows of the bar and what the pill says.
+/// Port of `shell/src/overlay.rs` (Side) and `shell/src/state.rs` (Pill).
+namespace smooth.shell.side
+
+/// How much of the bar a screen shows.
+@derive(Copy, std.Eq)
+pub enum Side {
+    Here,
+    /// Only the pill, because it has something to say.
+    Pill,
+    /// Nothing of it, but there is a panel in the middle of the screen.
+    Panel,
+    /// Nothing at all, and the window is gone too.
+    Gone,
+}
+
+/// What decides about that.
+@derive(Copy, std.Eq)
+pub struct Scene {
+    /// The bar is not wanted right now.
+    pub away: bool,
+    /// The pointer called it back.
+    pub revealed: bool,
+    /// Something belonging to the bar is open.
+    pub used: bool,
+    pub middle: bool,
+    pub news: bool,
+}
+
+pub fn Scene.default() -> Scene {
+    Scene { away: false, revealed: false, used: false, middle: false, news: false }
+}
+
+pub fn Side.of(s: Scene) -> Side {
+    if !s.away || s.revealed || s.used { return .Here }
+    if s.news { return .Pill }
+    if s.middle { return .Panel }
+    .Gone
+}
+
+pub fn Side.shows(s: Side, is_pill: bool) -> bool {
+    match s {
+        .Here => true,
+        .Pill => is_pill,
+        .Panel => false,
+        .Gone => false,
+    }
+}
+
+/// What the pill is showing while closed; the first that applies.
+@derive(Copy, std.Eq)
+pub enum Pill {
+    Agents,
+    Volume,
+    Toast,
+    Shot,
+    Code,
+    Timer,
+    Media,
+    Next { index: u64 },
+    Idle,
+}
+
+/// The inputs `State::pill()` looks at, as moments on one clock.
+@derive(Copy, std.Eq)
+pub struct PillInput {
+    pub now: i64,
+    pub volume_until: i64,
+    pub shot_until: i64,
+    pub toast_until: i64,
+    pub code_until: i64,
+    pub timer_running: bool,
+    pub track_playing: bool,
+    pub track_present: bool,
+    /// Start of the next event within the hour, if any.
+    pub next_event: Option<i64>,
+    pub agents_busy: bool,
+}
+
+pub fn PillInput.none(now: i64) -> PillInput {
+    PillInput { now, volume_until: 0, shot_until: 0, toast_until: 0, code_until: 0, timer_running: false, track_playing: false, track_present: false, next_event: .None, agents_busy: false }
+}
+
+pub fn PillInput.pill(p: PillInput) -> Pill {
+    let toast = p.toast_until > p.now
+    let shot = p.shot_until > p.now
+    if p.volume_until > p.now { return .Volume }
+    if shot && p.shot_until > p.toast_until { return .Shot }
+    if toast { return .Toast }
+    if p.code_until > p.now { return .Code }
+    if p.timer_running { return .Timer }
+    if p.track_playing { return .Media }
+    if p.next_event is .Some(at) {
+        if at >= p.now - 300 && at <= p.now + 3600 { return .Next { index: 0 } }
+    }
+    if p.agents_busy { return .Agents }
+    if p.track_present { return .Media }
+    .Idle
+}

@@ -1,0 +1,648 @@
+/// Demo scenes for every `--render` view, built from the same core model as the live shell.
+namespace smooth.shell.views
+
+@derive(Copy)
+pub struct Opts {
+    pub light: bool,
+    pub polish: bool,
+    pub scale: f64,
+    pub accent: Option<shapes.color.Color>,
+}
+
+pub fn Opts.none() -> Opts {
+    Opts { light: false, polish: false, scale: 1.0, accent: .None }
+}
+
+pub fn default_accent() -> shapes.color.Color {
+    shapes.color.vivid(shapes.color.Color.from_hsl(215.0, 0.8, 0.62))
+}
+
+pub fn palette(o: Opts) -> shapes.color.Palette {
+    let accent = match o.accent {
+        .Some(c) => shapes.color.vivid(c),
+        .None => default_accent(),
+    }
+    shapes.color.Palette.new(!o.light, accent, 0.62)
+}
+
+pub fn backdrop(o: Opts, w: u32, h: u32) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let (ht, hb): (shapes.color.Color, shapes.color.Color) = if o.light {
+        (shapes.color.Color.from_hsl(215.0, 0.32, 0.94), shapes.color.Color.from_hsl(230.0, 0.28, 0.84))
+    } else {
+        (shapes.color.Color.from_hsl(222.0, 0.42, 0.20), shapes.color.Color.from_hsl(230.0, 0.36, 0.08))
+    }
+    let glow = pal.accent.alpha(if o.light { 0.18 } else { 0.24 })
+    smooth.shell.scene.Scene.new(w, h, ht, hb, glow)
+}
+
+fn tr(o: Opts, en: str) -> str {
+    smooth.i18n.tr(o.polish, en)
+}
+
+fn add_icon(mut s: smooth.shell.scene.Scene, cx: f64, cy: f64, size: f64, name: str, pal: shapes.color.Palette) {
+    s.rect(cx - size / 2.0, cy - size / 2.0, size, size, size * 0.26, pal.accent.alpha(0.95), pal.accent.mix(shapes.color.BLACK, 0.25))
+    let letter = ""
+    for ch in name.chars() { letter.push_scalar(smooth.search.fold(ch)); break }
+    s.text(cx, cy - 5.0, letter, pal.on_accent, if size >= 40.0 { 2.0 } else { 1.0 }, 1)
+}
+
+fn add_ring(mut s: smooth.shell.scene.Scene, cx: f64, cy: f64, r: f64, frac: f64, pal: shapes.color.Palette, color: shapes.color.Color) {
+    s.ring(cx, cy, r, r * 0.24, color, frac)
+}
+
+fn fmt_pct(v: f64) -> str {
+    let out = smooth.calc.show(v)
+    out.push("%")
+    out
+}
+
+pub fn bar(o: Opts, pill_mode: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 1440, 180)
+    // Islands as laid out by the shared layout algorithm.
+    let items: Vec<smooth.layout.Item<u32>> = Vec.new()
+    items.push(smooth.layout.Item { kind: 0, w: 232.0 })
+    items.push(smooth.layout.Item { kind: 1, w: 76.0 })
+    items.push(smooth.layout.Item { kind: 2, w: 76.0 })
+    items.push(smooth.layout.Item { kind: 3, w: 76.0 })
+    items.push(smooth.layout.Item { kind: 4, w: 320.0 })
+    items.push(smooth.layout.Item { kind: 5, w: 380.0 })
+    items.push(smooth.layout.Item { kind: 6, w: 96.0 })
+    let row = smooth.layout.row(move items, 1440.0, 10.0)
+    for p in row {
+        s.glass(p.x, 46.0, p.w, 64.0, 32.0, pal)
+        if p.kind == 0 {
+            // status: clock, date, weather
+            s.text(p.x + 24.0, 58.0, "21:30", pal.text, 2.0, 0)
+            let date = smooth.i18n.long_date(o.polish, smooth.date.Date.new(2026, 12, 24))
+            let short = ""
+            let dn: u64 = 0
+            for ch in date.chars() { if dn >= 22 { break }; short.push_scalar(ch); dn += 1 }
+            s.text(p.x + 118.0, 58.0, short, pal.dim, 1.0, 0)
+            s.text(p.x + 118.0, 76.0, "5°C  Rain", pal.dim, 1.0, 0)
+        } else if p.kind == 1 {
+            add_ring(mut s, p.x + 38.0, 78.0, 22.0, 0.38, pal, pal.accent)
+            s.text(p.x + 38.0, 112.0 - 16.0, "", pal.dim, 1.0, 1)
+        } else if p.kind == 2 {
+            add_ring(mut s, p.x + 38.0, 78.0, 22.0, 0.76, pal, pal.good)
+        } else if p.kind == 3 {
+            add_ring(mut s, p.x + 38.0, 78.0, 22.0, 0.52, pal, pal.warn)
+        } else if p.kind == 4 {
+            // pill
+            if pill_mode == "timer" || pill_mode == "toast" || pill_mode == "agent" || pill_mode == "agents" || pill_mode == "code" || pill_mode == "volume" || pill_mode == "next" {
+                let (t1, t2) = pill_labels(o, pill_mode)
+                s.text(p.x + 28.0, 62.0, t1, pal.text, 1.0, 0)
+                s.text(p.x + 28.0, 80.0, t2, pal.dim, 1.0, 0)
+                s.circle(p.x + p.w - 34.0, 78.0, 12.0, pal.accent.alpha(0.9))
+            } else {
+                add_icon(mut s, p.x + 44.0, 78.0, 36.0, "Music", pal)
+                s.text(p.x + 78.0, 62.0, "Midnight City", pal.text, 1.0, 0)
+                s.text(p.x + 78.0, 80.0, "M83", pal.dim, 1.0, 0)
+                // the sound wave
+                for i in 0..16 {
+                    let amp = 4.0 + 9.0 * std.f64.abs(std.f64.sin(i.to_f64() * 0.9))
+                    s.line(p.x + 220.0 + i.to_f64() * 5.0, 78.0 - amp, p.x + 220.0 + i.to_f64() * 5.0, 78.0 + amp, pal.accent)
+                }
+            }
+        } else if p.kind == 5 {
+            let apps: [str; 6] = ["Edge", "Code", "Discord", "Steam", "Spotify", "Paint"]
+            for i in 0..6 {
+                let cx = p.x + 42.0 + i.to_f64() * 60.0
+                add_icon(mut s, cx, 78.0, 44.0, apps[i], pal)
+            }
+        } else if p.kind == 6 {
+            add_ring(mut s, p.x + 26.0, 78.0, 13.0, 0.65, pal, pal.accent)
+            add_ring(mut s, p.x + 52.0, 78.0, 13.0, 0.40, pal, pal.warn)
+            add_ring(mut s, p.x + 74.0, 78.0, 10.0, 0.85, pal, pal.good)
+        }
+    }
+    s
+}
+
+/// Labels for a pill mode: (title, subtitle).
+pub fn pill_labels(o: Opts, mode: str) -> (str, str) {
+    if mode == "toast" { return (tr(o, "Message from Alex"), tr(o, "Dinner at eight?")) }
+    if mode == "agent" { return (tr(o, "Agent needs you"), tr(o, "Dark theme for the settings")) }
+    if mode == "agents" { return (tr(o, "2 agents working"), tr(o, "Dark theme, Release notes")) }
+    if mode == "code" { return (tr(o, "Copy"), "482 913") }
+    if mode == "volume" { return (tr(o, "Volume"), "40%") }
+    if mode == "timer" { return (tr(o, "Focus"), "18:32") }
+    if mode == "next" { return (tr(o, "Next"), "12 min") }
+    ("Midnight City", "M83")
+}
+
+fn add_row(mut s: smooth.shell.scene.Scene, x: f64, y: f64, w: f64, h: f64, pal: shapes.color.Palette, selected: bool) {
+    s.rect(x, y, w, h, 12.0, if selected { pal.accent.alpha(0.22) } else { pal.card }, if selected { pal.accent.alpha(0.16) } else { pal.card })
+}
+
+pub fn home(o: Opts, tab: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 1200, 820)
+    s.glass(24.0, 24.0, 1152.0, 772.0, 28.0, pal)
+    // tabs
+    let tabs: [str; 4] = [tr(o, "Stash"), tr(o, "To-do"), tr(o, "Notes"), tr(o, "Calendar")]
+    let active: u64 = if tab == "notes" { 2 } else if tab == "month" { 3 } else { 0 }
+    for i in 0..4 {
+        let label = tabs[i].clone()
+        let x = 60.0 + i.to_f64() * 130.0
+        s.rect(x - 10.0, 48.0, 110.0, 34.0, 17.0, if i == active { pal.accent.alpha(0.9) } else { pal.card }, if i == active { pal.accent.alpha(0.9) } else { pal.card })
+        s.text(x + 45.0, 60.0, label, if i == active { pal.on_accent } else { pal.dim }, 1.0, 1)
+    }
+    s.text(1140.0, 56.0, "21:30", pal.text, 2.0, 2)
+    // Left: player and timer
+    s.glass(48.0, 104.0, 340.0, 290.0, 20.0, pal)
+    add_icon(mut s, 126.0, 176.0, 96.0, "Music", pal)
+    s.text(190.0, 148.0, "Midnight City", pal.text, 1.0, 0)
+    s.text(190.0, 170.0, "M83", pal.dim, 1.0, 0)
+    s.rect(72.0, 240.0, 292.0, 8.0, 4.0, pal.accent.alpha(0.85), pal.accent)
+    s.rect(72.0, 240.0, 292.0, 8.0, 4.0, pal.track, pal.track)
+    s.rect(72.0, 240.0, 180.0, 8.0, 4.0, pal.accent.alpha(0.9), pal.accent)
+    for i in 0..20 {
+        let amp = 6.0 + 14.0 * std.f64.abs(std.f64.sin(i.to_f64() * 1.3))
+        s.line(80.0 + i.to_f64() * 14.0, 300.0 - amp, 80.0 + i.to_f64() * 14.0, 300.0 + amp, pal.accent.alpha(0.75))
+    }
+    s.glass(48.0, 414.0, 340.0, 190.0, 20.0, pal)
+    s.text(72.0, 438.0, tr(o, "Timer"), pal.dim, 1.0, 0)
+    s.text(218.0, 470.0, "18:32", pal.text, 3.0, 1)
+    s.text(218.0, 530.0, tr(o, "Focus"), pal.accent, 1.0, 1)
+    s.glass(48.0, 624.0, 340.0, 150.0, 20.0, pal)
+    s.text(72.0, 646.0, tr(o, "Next"), pal.dim, 1.0, 0)
+    s.text(72.0, 670.0, "Dentist", pal.text, 1.0, 0)
+    s.text(72.0, 692.0, "15:00", pal.dim, 1.0, 0)
+    // Right: calendar or notes or stash
+    if tab == "month" {
+        s.glass(408.0, 104.0, 744.0, 670.0, 20.0, pal)
+        s.text(780.0, 128.0, smooth.i18n.long_date(o.polish, smooth.date.Date.new(2026, 12, 1)), pal.text, 2.0, 1)
+        let first = smooth.date.Date.new(2026, 12, 1)
+        let lead = first.weekday()
+        for w in 0..7 {
+            s.text(444.0 + w.to_f64() * 98.0 + 45.0, 172.0, smooth.i18n.weekday_short(o.polish, w), pal.dim, 1.0, 1)
+        }
+        for d in 1..=31i64 {
+            let idx = lead + d - 1
+            let col = idx % 7
+            let row = idx / 7
+            let x = 444.0 + col.to_f64() * 98.0
+            let y = 200.0 + row.to_f64() * 78.0
+            if d == 24 { s.rect(x, y, 90.0, 68.0, 14.0, pal.accent.alpha(0.9), pal.accent) }
+            s.text(x + 45.0, y + 14.0, smooth.calc.show_i64(d), if d == 24 { pal.on_accent } else { pal.text }, 1.0, 1)
+            if d == 24 { s.text(x + 45.0, y + 36.0, "Dentist", if d == 24 { pal.on_accent } else { pal.dim }, 1.0, 1) }
+        }
+    } else if tab == "notes" {
+        s.glass(408.0, 104.0, 744.0, 670.0, 20.0, pal)
+        s.text(432.0, 136.0, tr(o, "Notes"), pal.text, 2.0, 0)
+        let lines: [str; 5] = ["The harbour office opens at eight.", "Bring the blue folder and both keys.", "Ask for the tide table at the desk.", "The boat leaves from the second pier.", "Call Sam about the trip."]
+        for i in 0..5 {
+            s.text(432.0, 196.0 + i.to_f64() * 44.0, lines[i], pal.text, 1.0, 0)
+            s.line(432.0, 222.0 + i.to_f64() * 44.0, 1128.0, 222.0 + i.to_f64() * 44.0, pal.line)
+        }
+    } else {
+        s.glass(408.0, 104.0, 744.0, 440.0, 20.0, pal)
+        s.text(432.0, 132.0, tr(o, "Clipboard"), pal.text, 1.0, 0)
+        let items: [str; 4] = ["#2f7cf6", "The harbour office opens at eight.", "https://www.rust-lang.org/learn", "notepad.exe, win.ini"]
+        for i in 0..4 {
+            let top = 164.0 + i.to_f64() * 84.0
+            add_row(mut s, 424.0, top, 712.0, 72.0, pal, i == 0)
+            if i == 0 {
+                s.circle(460.0, top + 36.0, 18.0, shapes.color.rgb(0x2f7cf6))
+            } else {
+                s.circle(460.0, top + 36.0, 18.0, pal.raised)
+            }
+            s.text(492.0, top + 26.0, items[i], pal.text, 1.0, 0)
+            s.text(492.0, top + 48.0, if i == 0 { "Colour" } else { "Text" }, pal.dim, 1.0, 0)
+        }
+        s.glass(408.0, 560.0, 744.0, 214.0, 20.0, pal)
+        s.text(432.0, 588.0, tr(o, "To-do"), pal.text, 1.0, 0)
+        let todos: [str; 3] = ["Buy milk", "Send the invoice", "Book the dentist"]
+        for i in 0..3 {
+            s.circle(450.0, 632.0 + i.to_f64() * 42.0, 9.0, if i == 0 { pal.accent } else { pal.track })
+            s.text(474.0, 624.0 + i.to_f64() * 42.0, todos[i], pal.text, 1.0, 0)
+        }
+    }
+    s
+}
+
+pub fn start(o: Opts) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 900, 740)
+    s.glass(24.0, 24.0, 852.0, 692.0, 26.0, pal)
+    s.rect(56.0, 56.0, 788.0, 52.0, 26.0, pal.well, pal.well)
+    s.text(84.0, 74.0, tr(o, "Type to search"), pal.faint, 1.0, 0)
+    s.text(56.0, 136.0, tr(o, "Pinned"), pal.dim, 1.0, 0)
+    let apps: [str; 8] = ["Edge", "Code", "Discord", "Steam", "Spotify", "Paint", "Notes", "Files"]
+    for i in 0..8 {
+        let col = i % 4
+        let row = i / 4
+        let x = 110.0 + col.to_f64() * 188.0
+        let y = 190.0 + row.to_f64() * 124.0
+        add_icon(mut s, x, y, 56.0, apps[i], pal)
+        s.text(x, y + 40.0, apps[i], pal.text, 1.0, 1)
+    }
+    s.text(56.0, 454.0, tr(o, "All apps"), pal.dim, 1.0, 0)
+    let more: [str; 5] = ["Calculator", "Calendar", "Camera", "Clock", "Command Prompt"]
+    for i in 0..5 {
+        add_row(mut s, 48.0, 482.0 + i.to_f64() * 44.0, 580.0, 40.0, pal, false)
+        s.text(72.0, 494.0 + i.to_f64() * 44.0, more[i], pal.text, 1.0, 0)
+    }
+    s.text(450.0, 682.0, "Smooth 0.4.0", pal.faint, 1.0, 1)
+    s
+}
+
+pub fn search(o: Opts, query: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 900, 740)
+    s.glass(24.0, 24.0, 852.0, 692.0, 26.0, pal)
+    s.rect(56.0, 56.0, 788.0, 52.0, 26.0, pal.well, pal.well)
+    s.text(84.0, 74.0, query, pal.text, 1.0, 0)
+    let apps: Vec<str> = ["Calculator", "Calendar", "Camera", "Clock", "Command Prompt", "Edge", "Code", "Discord", "Steam", "Spotify", "Paint", "Notes", "Notepad++", "Files", "Settings", "Visual Studio Code", "Microsoft Edge"]
+    let rows = smooth.shell.search.results(query, apps, o.polish)
+    for i in 0..rows.len() {
+        let r = rows[i]
+        add_row(mut s, 48.0, 136.0 + i.to_f64() * 68.0, 804.0, 60.0, pal, i == 0)
+        s.circle(84.0, 166.0 + i.to_f64() * 68.0, 16.0, if i == 0 { pal.accent } else { pal.raised })
+        s.text(112.0, 152.0 + i.to_f64() * 68.0, r.title, pal.text, 1.0, 0)
+        s.text(112.0, 174.0 + i.to_f64() * 68.0, r.sub, pal.dim, 1.0, 0)
+    }
+    s
+}
+
+pub fn clips(o: Opts, sort: smooth.stash.Sort, query: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 760, 720)
+    s.glass(24.0, 24.0, 712.0, 672.0, 24.0, pal)
+    s.rect(48.0, 48.0, 664.0, 46.0, 23.0, pal.well, pal.well)
+    let qlabel = if query.is_empty() { tr(o, "Search what you copied") } else { query.clone() }
+    s.text(72.0, 63.0, qlabel, if query.is_empty() { pal.faint } else { pal.text }, 1.0, 0)
+    // demo stash through the shared model
+    let st = smooth.stash.Stash.default()
+    st.push(.Text { v: "#2f7cf6" }, 100, .None)
+    st.push(.Image { v: "img105.png" }, 200, .Some(smooth.stash.Picture { w: 1920, h: 1080, bytes: 240000, shot: true }))
+    st.push(.Text { v: "The harbour office opens at eight. Bring the blue folder and both sets of keys." }, 300, .None)
+    st.push(.Files { v: ["C:\\Windows\\notepad.exe", "C:\\Windows\\win.ini"] }, 400, .None)
+    st.push(.Text { v: "https://www.rust-lang.org/learn" }, 500, .None)
+    st.push(.Image { v: "img25.jpg" }, 600, .Some(smooth.stash.Picture { w: 1920, h: 1080, bytes: 420000, shot: false }))
+    st.items[5].pinned = true
+    let ids = smooth.stash.Stash.find(st, o.polish, query, sort)
+    if ids.len() == 0 {
+        s.text(380.0, 330.0, tr(o, "Nothing here yet"), pal.dim, 1.0, 1)
+    }
+    let shown: u64 = std.num.min(7, ids.len())
+    for i in 0..shown {
+        if st.get(ids[i]) is .Some(it) {
+            let y = 110.0 + i.to_f64() * 76.0
+            add_row(mut s, 48.0, y, 664.0, 68.0, pal, i == 0)
+            if it.face() is .Some(_) {
+                s.rect(64.0, y + 10.0, 76.0, 48.0, 8.0, pal.accent.alpha(0.85), pal.accent.mix(shapes.color.BLACK, 0.3))
+            } else if it.color() is .Some(c) {
+                s.rect(64.0, y + 10.0, 76.0, 48.0, 8.0, c, c)
+            } else {
+                s.rect(64.0, y + 10.0, 76.0, 48.0, 8.0, pal.raised, pal.raised)
+            }
+            let line = it.line()
+            let head = ""
+            let kn: u64 = 0
+            for ch in line.chars() { if kn >= 38 { break }; head.push_scalar(ch); kn += 1 }
+            let label = if head.is_empty() { if it.shot() { tr(o, "Screenshot") } else { tr(o, "Picture") } } else { head }
+            s.text(160.0, y + 18.0, label, pal.text, 1.0, 0)
+            s.text(160.0, y + 40.0, if it.pinned { tr(o, "Pinned") } else { tr(o, "Copied") }, pal.dim, 1.0, 0)
+            if it.face() is .Some(_) {
+                // a hint of the picture: a few accent bars
+                for k in 0..5 {
+                    s.rect(80.0 + k.to_f64() * 10.0, y + 26.0 + (k % 2).to_f64() * 6.0, 8.0, 16.0 - (k % 2).to_f64() * 6.0, 2.0, pal.rim, pal.rim)
+                }
+            }
+        }
+    }
+    s
+}
+
+pub fn quick(o: Opts, page: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 420, 560)
+    s.glass(16.0, 16.0, 388.0, 528.0, 24.0, pal)
+    s.text(40.0, 40.0, tr(o, "Quick settings"), pal.text, 2.0, 0)
+    if page == "wifi" {
+        s.text(40.0, 90.0, tr(o, "Wi-Fi"), pal.dim, 1.0, 0)
+        let nets: [str; 4] = ["HomeNet", "Cafe-Guest", "Library", "Office-5G"]
+        for i in 0..4 {
+            add_row(mut s, 32.0, 120.0 + i.to_f64() * 68.0, 356.0, 60.0, pal, i == 0)
+            s.text(52.0, 140.0 + i.to_f64() * 68.0, nets[i], pal.text, 1.0, 0)
+            add_ring(mut s, 352.0, 150.0 + i.to_f64() * 68.0, 12.0, 1.0 - i.to_f64() * 0.2, pal, pal.accent)
+        }
+    } else if page == "bluetooth" {
+        let devs: [str; 3] = ["Headphones", "Keyboard", "Mouse"]
+        for i in 0..3 {
+            add_row(mut s, 32.0, 100.0 + i.to_f64() * 68.0, 356.0, 60.0, pal, i == 0)
+            s.text(52.0, 120.0 + i.to_f64() * 68.0, devs[i], pal.text, 1.0, 0)
+        }
+    } else if page == "sound" || page == "power" {
+        let title = if page == "sound" { tr(o, "Sound") } else { tr(o, "Power mode") }
+        s.text(40.0, 92.0, title, pal.dim, 1.0, 0)
+        let items: [str; 4] = ["Headphones", "Speakers", "Monitor", "HDMI"];
+        let items2: [str; 3] = ["Best performance", "Balanced", "Best power efficiency"]
+        let n: u64 = if page == "sound" { 4 } else { 3 }
+        for i in 0..n {
+            add_row(mut s, 32.0, 120.0 + i.to_f64() * 68.0, 356.0, 60.0, pal, i == 0)
+            s.text(52.0, 140.0 + i.to_f64() * 68.0, if page == "sound" { items[i] } else { items2[i] }, pal.text, 1.0, 0)
+        }
+    } else {
+        // main grid
+        let tiles: [[str; 2]; 4] = [["Wi-Fi", "HomeNet"], ["Bluetooth", "On"], ["Sound", "60%"], ["Brightness", "80%"]]
+        for i in 0..4 {
+            let col = i % 2
+            let row = i / 2
+            let x = 32.0 + col.to_f64() * 182.0
+            let y = 100.0 + row.to_f64() * 86.0
+            s.rect(x, y, 168.0, 74.0, 16.0, if i < 2 { pal.accent.alpha(0.85) } else { pal.card }, if i < 2 { pal.accent.alpha(0.85) } else { pal.card })
+            s.text(x + 16.0, y + 16.0, tiles[i][0], if i < 2 { pal.on_accent } else { pal.text }, 1.0, 0)
+            s.text(x + 16.0, y + 42.0, tiles[i][1], if i < 2 { pal.on_accent } else { pal.dim }, 1.0, 0)
+        }
+        s.text(40.0, 292.0, tr(o, "Volume"), pal.dim, 1.0, 0)
+        s.rect(40.0, 316.0, 340.0, 12.0, 6.0, pal.track, pal.track)
+        s.rect(40.0, 316.0, 200.0, 12.0, 6.0, pal.accent.alpha(0.9), pal.accent)
+        s.text(40.0, 356.0, tr(o, "Brightness"), pal.dim, 1.0, 0)
+        s.rect(40.0, 380.0, 340.0, 12.0, 6.0, pal.track, pal.track)
+        s.rect(40.0, 380.0, 272.0, 12.0, 6.0, pal.accent.alpha(0.9), pal.accent)
+        s.text(210.0, 420.0, tr(o, "Power mode: Balanced"), pal.dim, 1.0, 1)
+        s.text(210.0, 470.0, "21:30", pal.text, 2.0, 1)
+    }
+    s
+}
+
+pub fn switcher(o: Opts) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 1000, 560)
+    let titles: [str; 3] = ["Smooth", "Visual Studio Code", "Notes"]
+    for i in 0..3 {
+        let x = 40.0 + i.to_f64() * 310.0
+        s.glass(x, 130.0, 290.0, 340.0, 20.0, pal)
+        s.rect(x + 16.0, 146.0, 258.0, 200.0, 12.0, if i == 0 { pal.accent.alpha(0.55) } else { pal.card }, if i == 0 { pal.accent.alpha(0.3) } else { pal.card })
+        s.text(x + 148.0, 370.0, titles[i], pal.text, 1.0, 1)
+        s.circle(x + 148.0, 420.0, 10.0, if i == 0 { pal.accent } else { pal.raised })
+    }
+    s
+}
+
+pub fn settings(o: Opts, page: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 1000, 680)
+    s.glass(20.0, 20.0, 960.0, 640.0, 24.0, pal)
+    let pages: [str; 11] = ["General", "Look", "Bar", "Home", "Search", "Alerts", "Keys", "AI", "Feeds", "Privacy", "About"]
+    let keys: [str; 11] = ["general", "look", "bar", "home", "search", "alerts", "keys", "ai", "feeds", "privacy", "about"]
+    let active: u64 = 0
+    for i in 0..11 {
+        if keys[i] == page { active = i }
+        let y = 48.0 + i.to_f64() * 46.0
+        let selected = keys[i] == page
+        if selected { s.rect(36.0, y - 6.0, 180.0, 36.0, 10.0, pal.accent.alpha(0.85), pal.accent.alpha(0.85)) }
+        s.text(56.0, y + 6.0, tr(o, pages[i]), if selected { pal.on_accent } else { pal.text }, 1.0, 0)
+    }
+    s.text(244.0, 48.0, tr(o, pages[active]), pal.text, 2.0, 0)
+    let rows: [str; 4] = ["Tint 62%", "Glass live", "Theme auto", "Language auto"]
+    for i in 0..4 {
+        add_row(mut s, 236.0, 120.0 + i.to_f64() * 64.0, 708.0, 54.0, pal, false)
+        s.text(260.0, 140.0 + i.to_f64() * 64.0, rows[i], pal.text, 1.0, 0)
+        s.rect(820.0, 132.0 + i.to_f64() * 64.0, 44.0, 22.0, 11.0, pal.accent.alpha(0.85), pal.accent.alpha(0.85))
+    }
+    s.text(944.0, 620.0, tr(o, "Settings"), pal.faint, 1.0, 2)
+    s
+}
+
+pub fn update(o: Opts, stage: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 640, 520)
+    s.glass(20.0, 20.0, 600.0, 480.0, 24.0, pal)
+    s.text(52.0, 52.0, "Smooth 0.4.1", pal.text, 2.0, 0)
+    let sub = if stage == "stuck" { tr(o, "What arrived is not what was published") } else if stage == "updating" { tr(o, "Updating") } else if stage == "updated" { tr(o, "You are up to date") } else { tr(o, "A new version is ready") }
+    s.text(52.0, 96.0, sub, pal.dim, 1.0, 0)
+    let notes: [str; 5] = ["- Win+V opens what you copied", "- Screenshots fly into the pill", "- AI limits take less room", "- A bar that hides comes back faster", "- Windows can be moved by preview"];
+    for i in 0..5 {
+        s.text(52.0, 136.0 + i.to_f64() * 36.0, notes[i], pal.text, 1.0, 0)
+    }
+    if stage == "updating" {
+        s.rect(52.0, 420.0, 536.0, 14.0, 7.0, pal.track, pal.track)
+        s.rect(52.0, 420.0, 246.0, 14.0, 7.0, pal.accent.alpha(0.9), pal.accent)
+    } else if stage == "stuck" {
+        s.rect(52.0, 420.0, 180.0, 44.0, 22.0, pal.bad.alpha(0.9), pal.bad)
+        s.text(142.0, 436.0, tr(o, "Close"), pal.on_accent, 1.0, 1)
+    } else {
+        s.rect(52.0, 420.0, 180.0, 44.0, 22.0, pal.accent.alpha(0.95), pal.accent)
+        s.text(142.0, 436.0, tr(o, "Update now"), pal.on_accent, 1.0, 1)
+        s.text(260.0, 436.0, tr(o, "Later"), pal.dim, 1.0, 0)
+    }
+    s
+}
+
+pub fn welcome(o: Opts, step: u64) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 560, 420)
+    s.glass(20.0, 20.0, 520.0, 380.0, 24.0, pal)
+    let titles: [str; 3] = ["Welcome to Smooth", "The taskbar comes back", "Your data stays here"];
+    let bodies: [str; 3] = ["A floating bar of glass islands and one pill that grows into whatever you need.", "Smooth writes down the taskbar's state before hiding it, and restores it if anything goes wrong.", "No telemetry and no account. Settings and history live in one folder on this computer."];
+    let i = std.num.min(step, 2)
+    s.text(52.0, 60.0, tr(o, titles[i]), pal.text, 2.0, 0)
+    s.text(52.0, 120.0, tr(o, bodies[i]), pal.dim, 1.0, 0)
+    for d in 0..3 {
+        s.circle(280.0 + d.to_f64() * 24.0 - 24.0, 338.0, 6.0, if d == i { pal.accent } else { pal.track })
+    }
+    s.rect(380.0, 316.0, 128.0, 46.0, 23.0, pal.accent.alpha(0.95), pal.accent)
+    s.text(444.0, 334.0, if step >= 2 { tr(o, "Done") } else { tr(o, "Next") }, pal.on_accent, 1.0, 1)
+    s
+}
+
+pub fn widget(o: Opts, island: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 380, 320)
+    s.glass(16.0, 16.0, 348.0, 288.0, 22.0, pal)
+    let title = if island == "memory" { tr(o, "Memory") } else if island == "cpu" { tr(o, "Processor") } else if island == "disk" { tr(o, "Disks") } else if island == "network" { tr(o, "Network") } else if island == "ai" { tr(o, "AI limits") } else if island == "github" { tr(o, "GitHub") } else if island == "screen-time" { tr(o, "Screen time") } else { tr(o, "Wallpaper") }
+    s.text(40.0, 40.0, title, pal.text, 2.0, 0)
+    if island == "ai" {
+        let names: [str; 3] = ["Claude", "Codex", "Cursor"]
+        let used: [f64; 3] = [0.58, 0.34, 0.66]
+        for i in 0..3 {
+            add_ring(mut s, 86.0 + i.to_f64() * 100.0, 150.0, 34.0, 1.0 - used[i], pal, if i == 2 { pal.warn } else { pal.accent })
+            s.text(86.0 + i.to_f64() * 100.0, 200.0, names[i], pal.dim, 1.0, 1)
+            s.text(86.0 + i.to_f64() * 100.0, 228.0, fmt_pct((1.0 - used[i]) * 100.0), pal.text, 1.0, 1)
+        }
+    } else if island == "github" {
+        for w in 0..14u64 {
+            for h in 0..5u64 {
+                let v = (w * 7 + h * 13) % 5
+                let col = if v == 0 { pal.track } else if v == 1 { pal.accent.alpha(0.35) } else if v == 2 { pal.accent.alpha(0.55) } else if v == 3 { pal.accent.alpha(0.75) } else { pal.accent }
+                s.rect(40.0 + w.to_f64() * 20.0, 100.0 + h.to_f64() * 20.0, 16.0, 16.0, 4.0, col, col)
+            }
+        }
+        s.text(40.0, 240.0, "128 contributions", pal.dim, 1.0, 0)
+    } else {
+        let frac: f64 = if island == "memory" { 0.62 } else if island == "cpu" { 0.24 } else if island == "disk" { 0.48 } else if island == "network" { 0.35 } else if island == "screen-time" { 0.55 } else { 0.5 }
+        add_ring(mut s, 110.0, 150.0, 48.0, frac, pal, pal.accent)
+        s.text(110.0, 144.0, fmt_pct(frac * 100.0), pal.text, 2.0, 1)
+        let lines: [str; 3] = ["Used 19.8 GB", "Free 12.1 GB", "Updated 2s ago"]
+        for i in 0..3 { s.text(190.0, 116.0 + i.to_f64() * 30.0, lines[i], pal.dim, 1.0, 0) }
+    }
+    s
+}
+
+pub fn menu(o: Opts, kind: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 300, 330)
+    s.glass(20.0, 20.0, 260.0, 290.0, 18.0, pal)
+    let items: [str; 5] = if kind == "uninstall" { ["Uninstall Git", "Cancel", "", "", ""] } else if kind == "start" { ["Pin to Start", "Run as administrator", "Open file location", "Uninstall", "Cancel"] } else { ["New window", "Open file location", "Pin to bar", "Uninstall", "Cancel"] };
+    for i in 0..5 {
+        if items[i].is_empty() { break }
+        if i == 4 { s.line(36.0, 40.0 + i.to_f64() * 48.0, 264.0, 40.0 + i.to_f64() * 48.0, pal.line) }
+        s.text(48.0, 60.0 + i.to_f64() * 48.0, tr(o, items[i]), if i == 0 && kind == "uninstall" { pal.bad } else { pal.text }, 1.0, 0)
+    }
+    s
+}
+
+pub fn tip(o: Opts) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 280, 80)
+    s.glass(10.0, 10.0, 260.0, 60.0, 16.0, pal)
+    s.text(140.0, 34.0, "Visual Studio Code", pal.text, 1.0, 1)
+    s
+}
+
+pub fn pill_scene(o: Opts, mode: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 900, 180)
+    let (t1, t2) = pill_labels(o, mode)
+    s.glass(30.0, 46.0, 840.0, 64.0, 32.0, pal)
+    add_icon(mut s, 78.0, 78.0, 40.0, if mode == "timer" { "Timer" } else if mode == "volume" { "Sound" } else if mode == "code" { "Code" } else { "Music" }, pal)
+    s.text(114.0, 62.0, t1, pal.text, 1.0, 0)
+    s.text(114.0, 80.0, t2, pal.dim, 1.0, 0)
+    if mode == "music" {
+        for i in 0..20 {
+            let amp = 5.0 + 12.0 * std.f64.abs(std.f64.sin(i.to_f64() * 0.8))
+            s.line(360.0 + i.to_f64() * 9.0, 78.0 - amp, 360.0 + i.to_f64() * 9.0, 78.0 + amp, pal.accent)
+        }
+        s.text(840.0, 70.0, "2:14 / 3:48", pal.dim, 1.0, 2)
+    } else if mode == "volume" {
+        s.rect(360.0, 72.0, 460.0, 12.0, 6.0, pal.track, pal.track)
+        s.rect(360.0, 72.0, 184.0, 12.0, 6.0, pal.accent.alpha(0.9), pal.accent)
+    } else if mode == "timer" {
+        s.text(840.0, 68.0, "18:32", pal.text, 2.0, 2)
+    } else if mode == "next" {
+        s.text(840.0, 70.0, "Dentist, 15:00", pal.dim, 1.0, 2)
+    } else if mode == "code" {
+        s.text(840.0, 70.0, "482 913", pal.accent, 2.0, 2)
+    }
+    s
+}
+
+pub fn shot(o: Opts, in_pill: bool) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, if in_pill { 900 } else { 760 }, if in_pill { 180 } else { 520 })
+    if in_pill {
+        s.glass(30.0, 46.0, 840.0, 64.0, 32.0, pal)
+        s.rect(50.0, 58.0, 64.0, 40.0, 8.0, pal.accent.alpha(0.85), pal.accent.mix(shapes.color.BLACK, 0.3))
+        s.text(130.0, 62.0, tr(o, "Screenshot"), pal.text, 1.0, 0)
+        s.text(130.0, 80.0, tr(o, "Drag it somewhere, or click to look closer"), pal.dim, 1.0, 0)
+    } else {
+        s.glass(24.0, 24.0, 712.0, 472.0, 22.0, pal)
+        s.rect(48.0, 48.0, 664.0, 360.0, 12.0, pal.accent.alpha(0.75), pal.accent.mix(shapes.color.BLACK, 0.35))
+        s.text(380.0, 430.0, tr(o, "Screenshot"), pal.text, 1.0, 1)
+    }
+    s
+}
+
+pub fn generic_panel(o: Opts, title: str, body: str) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 760, 520)
+    s.glass(24.0, 24.0, 712.0, 472.0, 22.0, pal)
+    s.text(56.0, 60.0, title, pal.text, 2.0, 0)
+    s.text(56.0, 116.0, body, pal.dim, 1.0, 0)
+    s
+}
+
+/// Parse a view name into a known scene; unknown names are `None`.
+pub fn build(o: Opts, full_name: str) -> Option<smooth.shell.scene.Scene> {
+    let name = full_name.clone()
+    let value = ""
+    if smooth.quickadd.find_opt(full_name.clone(), ":") is .Some(at) {
+        name = full_name[..at].clone()
+        value = full_name[at + 1 .. full_name.len()].clone()
+    }
+    if name == "bar" { return .Some(bar(o, "music")) }
+    if name == "home" { return .Some(home(o, "stash")) }
+    if name == "month" { return .Some(home(o, "month")) }
+    if name == "notes" { return .Some(home(o, "notes")) }
+    if name == "start" { return .Some(start(o)) }
+    if name == "search" { return .Some(search(o, if value.is_empty() { "no" } else { value.clone() })) }
+    if name == "clips" { return .Some(clips(o, .All, "")) }
+    if name == "clips-pictures" { return .Some(clips(o, .Pictures, "")) }
+    if name == "clips-search" { return .Some(clips(o, .All, "the")) }
+    if name == "clips-empty" { return .Some(clips(o, .All, "")) }
+    if name == "quick" { return .Some(quick(o, "main")) }
+    if name == "wifi" { return .Some(quick(o, "wifi")) }
+    if name == "bluetooth" { return .Some(quick(o, "bluetooth")) }
+    if name == "sound" { return .Some(quick(o, "sound")) }
+    if name == "power" { return .Some(quick(o, "power")) }
+    if name == "switcher" || name == "windows" || name == "carried" { return .Some(switcher(o)) }
+    if name == "update" || name == "updating" || name == "updated" || name == "stuck" || name == "newer" { return .Some(update(o, name)) }
+    if name == "welcome0" { return .Some(welcome(o, 0)) }
+    if name == "welcome1" { return .Some(welcome(o, 1)) }
+    if name == "welcome2" { return .Some(welcome(o, 2)) }
+    if name == "tip" { return .Some(tip(o)) }
+    if name == "menu" { return .Some(menu(o, "app")) }
+    if name == "menu-start" { return .Some(menu(o, "start")) }
+    if name == "menu-uninstall" { return .Some(menu(o, "uninstall")) }
+    if name == "shot" { return .Some(shot(o, false)) }
+    if name == "pill-shot" { return .Some(shot(o, true)) }
+    if name == "code" { return .Some(pill_scene(o, "code")) }
+    if name == "about" { return .Some(settings(o, "about")) }
+    if name == "weather" {
+        return .Some(weather(o))
+    }
+    if smooth.quickadd.find_opt(name.clone(), "settings-") is .Some(_) {
+        let page = name[9..name.len()].clone()
+        let pages: [str; 11] = ["general", "look", "bar", "home", "search", "alerts", "keys", "ai", "feeds", "privacy", "about"]
+        let ok = false
+        for p in pages { if p == page { ok = true } }
+        if ok { return .Some(settings(o, page)) }
+        return .None
+    }
+    if smooth.quickadd.find_opt(name.clone(), "widget-") is .Some(_) {
+        let island = name[7..name.len()].clone()
+        let ok = island == "memory" || island == "cpu" || island == "disk" || island == "network" || island == "ai" || island == "github" || island == "screen-time" || island == "wallpaper" || island == "status" || island == "pill" || island == "apps"
+        if ok { return .Some(widget(o, island)) }
+        return .None
+    }
+    if smooth.quickadd.find_opt(name.clone(), "pill-") is .Some(_) {
+        let mode = name[5..name.len()].clone()
+        if mode == "music" || mode == "toast" || mode == "agent" || mode == "agents" || mode == "code" || mode == "volume" || mode == "timer" || mode == "next" {
+            return .Some(pill_scene(o, mode))
+        }
+        return .None
+    }
+    .None
+}
+
+pub fn weather(o: Opts) -> smooth.shell.scene.Scene {
+    let pal = palette(o)
+    let s = backdrop(o, 420, 560)
+    s.glass(16.0, 16.0, 388.0, 528.0, 24.0, pal)
+    s.text(40.0, 40.0, "Łódź", pal.text, 2.0, 0)
+    s.text(40.0, 86.0, "5°C", pal.text, 3.0, 0)
+    s.text(190.0, 104.0, "Rain, feels 2°C", pal.dim, 1.0, 0)
+    s.text(40.0, 148.0, "Wind 9 km/h  Humidity 80%", pal.dim, 1.0, 0)
+    let hours: [str; 6] = ["11", "12", "13", "14", "15", "16"]
+    let temps: [str; 6] = ["5°", "6°", "6°", "5°", "4°", "4°"]
+    for i in 0..6 {
+        let x = 52.0 + i.to_f64() * 58.0
+        s.text(x, 206.0, hours[i], pal.dim, 1.0, 0)
+        s.circle(x + 12.0, 240.0, 10.0, if i < 3 { pal.accent.alpha(0.8) } else { pal.dim })
+        s.text(x, 262.0, temps[i], pal.text, 1.0, 0)
+    }
+    let days: [str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    for i in 0..7 {
+        let y = 310.0 + i.to_f64() * 30.0
+        s.text(48.0, y, days[i], pal.text, 1.0, 0)
+        s.text(200.0, y, "1° / 7°", pal.dim, 1.0, 0)
+        s.rect(290.0, y + 4.0, 60.0, 6.0, 3.0, pal.track, pal.track)
+        s.rect(296.0, y + 4.0, 30.0 + (i % 3).to_f64() * 8.0, 6.0, 3.0, pal.accent.alpha(0.8), pal.accent)
+    }
+    s
+}

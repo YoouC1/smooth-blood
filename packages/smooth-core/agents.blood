@@ -108,7 +108,7 @@ pub fn agents(rows: Vec<Row>) -> Vec<Agent> {
         let n = 0
         while n < limit && !p.is_empty() {
             let found = false
-            for candidate in rows.clone() {
+            for candidate in rows {
                 if candidate.id == p {
                     top_id = candidate.id.clone()
                     p = candidate.parent.clone()
@@ -132,7 +132,7 @@ pub fn news(was: Vec<Agent>, now: Vec<Agent>) -> Vec<Agent> {
     let out: Vec<Agent> = Vec.new()
     for a in now {
         let before: Option<Agent> = .None
-        for b in was.clone() { if b.id == a.id { before = .Some(b.clone()) } }
+        for b in was { if b.id == a.id { before = .Some(b.clone()) } }
         let tell = match a.phase {
             .Idle => false,
             .Working => false,
