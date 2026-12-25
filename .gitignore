@@ -1,0 +1,7 @@
+.blood/
+/bin/
+/tmp/
+*.log
+/target/
+/out/
+/bench-out/
