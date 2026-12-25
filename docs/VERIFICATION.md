@@ -60,6 +60,15 @@ ok listed=0 picked=4 executed=2 passed=4 failed=0 skipped=0 refused=0 cached=2
 `blood lint` reports **0 errors and 0 warnings**; it prints 160 advisory notes
 (`needless_clone`, mostly where a copy is required by the borrowing rules).
 
+Whole workspace in one go:
+
+```
+$ blood check && blood lint >/dev/null && blood test && (cd packages/smooth-cli && blood build --release -o ../../bin/smooth)
+ok: check
+ok listed=0 picked=67 executed=6 passed=67 failed=0 skipped=0 refused=0 cached=61
+ok: built smooth.cli.main -> /workspace/smooth-blood/bin/smooth
+```
+
 ## CLI build and behaviour
 
 ```
@@ -161,13 +170,12 @@ reference's own unit-test expectations and documented behaviour, which are quote
 
 ```
 $ git log --oneline
+2998baf docs: README, benchmark harness and verification record; add smooth-bench
 a3a1028 feat(render,shell,cli): software renderer, 62 demo views, layer split and smooth CLI
 2a187a0 feat(core): Blood port of smooth motion, shapes and all OS-free core modules with tests
 d7f54dd docs: REA analysis of fursonek/smooth
 475aa6b chore: scaffold smooth-blood with REA integration and Capy brief
 
 $ git status --short
-?? README.md
-?? benchmarks/
-?? packages/smooth-bench/
+(clean)
 ```
